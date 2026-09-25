@@ -1,0 +1,8 @@
+{
+  "format": "MyNavAI-aircraft",
+  "version": 1,
+  "name": "DR Nynja",
+  "registration": "DR",
+  "speedKt": 80,
+  "fuelConsumptionLph": 15
+}

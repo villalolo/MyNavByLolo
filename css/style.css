@@ -1,0 +1,1033 @@
+* {
+    box-sizing: border-box;
+}
+
+/* Screen-sized timer symbols in the full-page SVG overlay. */
+#routeTimerControls { margin: 12px 0; }
+.routeTimerTick { stroke: var(--bg-panel); stroke-width: 1.5; }
+.routeTimerMajorTick { stroke-width: 2; }
+.routeTimerLabel {
+    fill: var(--bg-panel); stroke: var(--text-primary); stroke-width: 3;
+    paint-order: stroke; font-size: 12px; font-weight: bold;
+    dominant-baseline: middle; pointer-events: none;
+}
+
+:root {
+    --bg-app: #09090d;
+    --bg-sidebar: #0d0d12;
+    --bg-panel: #111116;
+    --bg-group: #15151b;
+    --bg-control: #18181f;
+    --bg-control-hover: #202029;
+    --border: #30303a;
+    --border-subtle: #24242c;
+    --text-primary: #f3f3f5;
+    --text-secondary: #a5a5b0;
+    --text-muted: #777783;
+    --accent: #7657e8;
+    --accent-hover: #896cff;
+    --accent-soft: rgba(118, 87, 232, 0.16);
+    --accent-focus: rgba(137, 108, 255, 0.38);
+    --success: #65e89a;
+    --warning: #f0dc58;
+    --danger: #ef6b73;
+    --danger-soft: rgba(239, 107, 115, 0.12);
+    --radius-control: 6px;
+    --radius-panel: 9px;
+}
+
+html,
+body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: Arial, sans-serif;
+    background: var(--bg-app);
+    color: var(--text-primary);
+}
+
+
+/* --------------------------------------------------
+   TOOLBAR
+-------------------------------------------------- */
+
+#toolbar {
+    height: 48px;
+
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    padding: 0 12px;
+
+    background: #202124;
+    color: white;
+}
+
+#toolbar button {
+    height: 32px;
+    min-width: 40px;
+
+    cursor: pointer;
+
+    border: 0;
+    border-radius: 4px;
+
+    font-size: 16px;
+}
+
+.toolbar-separator {
+    width: 1px;
+    height: 25px;
+
+    background: #666;
+    margin: 0 5px;
+}
+
+#zoomIndicator {
+    margin-left: 5px;
+    min-width: 110px;
+}
+
+#status {
+    margin-left: auto;
+    color: #ffd54f;
+}
+
+#windIndicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+#fuelPlanDisplay,
+#passengerWeightDisplay {
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: var(--success);
+    font-size: 13px;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+#passengerWeightDisplay.danger { color: var(--danger); }
+#windIndicatorArrow {
+    flex-shrink: 0;
+    fill: none;
+    stroke: var(--text-secondary);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+
+/* --------------------------------------------------
+   WORKSPACE
+-------------------------------------------------- */
+
+#workspace {
+    display: flex;
+
+    width: 100%;
+    height: calc(100% - 48px);
+}
+
+
+/* Permanent domain selector and independently scrolling context panel. */
+#domainSelector {
+    width: 100px;
+    min-width: 100px;
+    padding: 12px 8px;
+    background: #202124;
+    border-right: 1px solid #555;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.domainButton {
+    min-height: 48px;
+    padding: 8px 4px;
+    border: 1px solid #555;
+    border-radius: 5px;
+    background: #303134;
+    color: #ddd;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.domainButton.selected,
+.domainButton[aria-selected="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text-primary);
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+#contextPanel {
+    width: 310px;
+    min-width: 310px;
+    padding: 15px;
+    background: #f2f2f2;
+    border-right: 1px solid #aaa;
+    overflow-y: auto;
+}
+
+.domainPanel[hidden] { display: none !important; }
+.domainPanel h2 { margin-top: 0; margin-bottom: 10px; text-transform: uppercase; }
+.domainPanel hr { margin: 20px 0; border: 0; border-top: 1px solid #bbb; }
+.domainPanel > label { display: block; margin-top: 10px; font-size: 14px; font-weight: bold; }
+.domainPanel > p { font-size: 13px; color: #555; }
+
+
+/* --------------------------------------------------
+   ROUTE MANAGER
+-------------------------------------------------- */
+
+#routeManager {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#routeManager label {
+    margin-top: 4px;
+
+    font-size: 13px;
+    font-weight: bold;
+}
+
+#routeManager input,
+#routeManager select {
+    width: 100%;
+
+    padding: 8px;
+
+    border: 1px solid #aaa;
+    border-radius: 4px;
+
+    background: white;
+
+    font-size: 14px;
+}
+
+#routeManager button {
+    padding: 8px;
+
+    cursor: pointer;
+}
+
+#routeManager #reverseRoute {
+    width: auto;
+    padding: 0;
+    margin: 0 6px 0 0;
+    vertical-align: middle;
+}
+
+#saveRoute {
+    width: 100%;
+
+    font-weight: bold;
+}
+
+.routeButtons {
+    display: flex;
+    gap: 6px;
+}
+
+.routeButtons button {
+    flex: 1;
+}
+
+
+/* --------------------------------------------------
+   ADD WAYPOINT
+-------------------------------------------------- */
+
+#addWaypoint {
+    width: 100%;
+
+    padding: 10px;
+
+    font-weight: bold;
+
+    cursor: pointer;
+}
+
+#addInstructions {
+    margin-top: 12px;
+    margin-bottom: 15px;
+
+    font-size: 13px;
+    color: #666;
+}
+
+
+/* --------------------------------------------------
+   WAYPOINT LIST
+-------------------------------------------------- */
+
+.waypointItem {
+    margin-bottom: 8px;
+    padding: 8px;
+
+    background: white;
+
+    border: 1px solid #ccc;
+    border-radius: 5px;
+}
+
+.waypointTitle {
+    font-weight: bold;
+}
+
+.waypointAltitude {
+    margin-top: 3px;
+
+    font-size: 13px;
+    color: #555;
+}
+
+.waypointTiming,
+.waypointDistance {
+    margin-top: 3px;
+
+    font-size: 13px;
+    color: #333;
+}
+
+.waypointTiming {
+    font-weight: bold;
+}
+
+.deleteWaypoint {
+    margin-top: 7px;
+
+    padding: 4px 7px;
+
+    cursor: pointer;
+}
+
+
+/* --------------------------------------------------
+   MAP VIEWER
+-------------------------------------------------- */
+
+#viewer {
+    flex: 1;
+    min-width: 0;
+
+    overflow: auto;
+
+    background: #444;
+}
+
+#pdfDisplayFilters {
+    position: relative;
+}
+
+#pdfDisplayFilters > summary {
+    padding: 7px 9px;
+    border-radius: 4px;
+    background: #f1f3f4;
+    color: #202124;
+    cursor: pointer;
+    white-space: nowrap;
+    font-size: 14px;
+}
+
+.pdfFilterMenu {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 5px);
+    left: 0;
+    min-width: 150px;
+    padding: 8px 10px;
+    border: 1px solid #777;
+    border-radius: 4px;
+    background: #fff;
+    color: #202124;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+.pdfFilterMenu label {
+    display: block;
+    padding: 3px 0;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.pdfFilterMaster {
+    font-weight: bold;
+}
+
+.pdfFilterSubgroups {
+    margin: 0 0 4px 18px;
+    padding-left: 6px;
+    border-left: 1px solid #bbb;
+}
+
+.pdfFilterSubgroups input:disabled + * {
+    opacity: 0.6;
+}
+
+#toolbar #centerRoute { white-space: nowrap; font-size: 14px; }
+
+#mapContainer {
+    position: relative;
+
+    width: max-content;
+    height: max-content;
+
+    margin: 0;
+    background: white;
+}
+
+#pdfCanvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+
+    background: white;
+}
+
+
+/* SVG layer exactly over PDF */
+
+#waypointOverlay {
+    position: absolute;
+
+    left: 0;
+    top: 0;
+
+    width: 100%;
+    height: 100%;
+
+    overflow: visible;
+
+    pointer-events: none;
+}
+
+
+/* --------------------------------------------------
+   WAYPOINT DIALOG
+-------------------------------------------------- */
+
+#waypointDialog {
+    border: none;
+    border-radius: 8px;
+
+    padding: 20px;
+
+    box-shadow: 0 5px 30px rgba(0,0,0,0.4);
+}
+
+#waypointDialog form {
+    width: 280px;
+}
+
+#waypointDialog label {
+    display: block;
+
+    margin: 15px 0;
+}
+
+#waypointDialog input,
+#waypointDialog select {
+    display: block;
+
+    width: 100%;
+
+    margin-top: 5px;
+    padding: 7px;
+}
+
+.dialogButtons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+
+    margin-top: 20px;
+}
+
+.dialogButtons button {
+    padding: 7px 12px;
+
+    cursor: pointer;
+}
+
+
+/* --------------------------------------------------
+   AIRCRAFT SIDEBAR
+-------------------------------------------------- */
+
+#aircraftPanel label,
+#meteoPanel label,
+#routePanel > label {
+    display: block;
+
+    font-size: 14px;
+    font-weight: bold;
+}
+
+.inputUnit {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    margin-top: 6px;
+}
+
+.inputUnit input {
+    width: 100px;
+    padding: 7px;
+
+    font-size: 16px;
+}
+
+.inputUnit span {
+    font-weight: bold;
+}
+
+.waypointAltitudeEditor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 82px;
+    gap: 6px;
+    margin-top: 5px;
+}
+
+.waypointActions {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+}
+
+#distanceUnit,
+#speedUnit {
+    width: 100%;
+    padding: 5px;
+    margin: 6px 0 8px;
+}
+
+#aircraftPanel hr {
+    margin: 20px 0;
+
+    border: 0;
+    border-top: 1px solid #ccc;
+}
+
+.aircraftInfo {
+    margin-bottom: 15px;
+}
+
+.aircraftInfo div {
+    font-size: 13px;
+    color: #666;
+}
+
+.aircraftInfo strong {
+    display: block;
+
+    margin-top: 3px;
+
+    font-size: 18px;
+}
+
+#waypointInsertionError {
+    min-height: 1em;
+    margin: -8px 0 0;
+    color: #a00000;
+    font-size: 13px;
+}
+
+#calibrationPanel p,
+.waypointCoordinates,
+.waypointTrack {
+    font-size: 13px;
+    margin-top: 6px;
+}
+
+#calibrationDialog {
+    max-width: 480px;
+    border: none;
+    border-radius: 8px;
+    padding: 20px;
+}
+
+#calibrationDialog label {
+    display: block;
+    margin: 8px 0;
+}
+
+#calibrationDialog input {
+    width: 90px;
+    padding: 5px;
+}
+
+#calibrationPointError {
+    color: #a00000;
+}
+
+.waypointFuel,
+#fuelConsumptionError,
+#baseFactorError,
+#windError,
+#magneticDeclinationError {
+    font-size: 13px;
+    margin-top: 6px;
+}
+
+#fuelConsumptionError,
+#baseFactorError,
+#windError,
+#magneticDeclinationError {
+    color: #a00000;
+}
+
+#navigationPrintSheet {
+    display: none;
+}
+
+#aircraftPanel > input, #savedAircraft {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 5px;
+    margin-bottom: 8px;
+}
+.aircraftButtons { display: flex; flex-wrap: wrap; gap: 4px; }
+.aircraftButtons button { flex: 1; padding: 6px; cursor: pointer; }
+#aircraftStorageStatus { font-size: 13px; overflow-wrap: anywhere; }
+#aircraftStorageStatus.error { color: #a00000; }
+
+/* --------------------------------------------------
+   CODEX-010 DARK VISUAL SYSTEM
+   Application chrome only: the PDF canvas remains visually unmodified.
+-------------------------------------------------- */
+
+#toolbar {
+    background: var(--bg-app);
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+#toolbar button {
+    color: var(--text-primary);
+    background: var(--bg-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+}
+
+#toolbar button:hover:not(:disabled) {
+    background: var(--bg-control-hover);
+    border-color: var(--text-muted);
+}
+
+.toolbar-separator { background: var(--border); }
+#status { color: var(--warning); }
+
+button,
+select,
+input {
+    font: inherit;
+}
+
+button {
+    color: var(--text-primary);
+    background: var(--bg-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button:hover:not(:disabled) {
+    background: var(--bg-control-hover);
+    border-color: var(--text-muted);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+    outline: 2px solid var(--accent-hover);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px var(--accent-focus);
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+#saveRoute,
+#addWaypoint,
+#saveAircraft,
+#printNavigation,
+#saveCalibration {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+#saveRoute:hover:not(:disabled),
+#addWaypoint:hover:not(:disabled),
+#saveAircraft:hover:not(:disabled),
+#printNavigation:hover:not(:disabled),
+#saveCalibration:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+#deleteRoute,
+#deleteAircraft,
+.deleteWaypoint {
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+#deleteRoute:hover:not(:disabled),
+#deleteAircraft:hover:not(:disabled),
+.deleteWaypoint:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--danger) 28%, var(--bg-control));
+    border-color: var(--danger);
+}
+
+#domainSelector {
+    background: var(--bg-sidebar);
+    border-right-color: var(--border-subtle);
+}
+
+.domainButton {
+    background: transparent;
+    color: var(--text-secondary);
+    border-color: transparent;
+    border-radius: var(--radius-control);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+}
+
+.domainButton:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-control-hover);
+    border-color: var(--border-subtle);
+}
+
+.domainButton.selected,
+.domainButton[aria-selected="true"] {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    color: var(--text-primary);
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+#contextPanel {
+    background: var(--bg-panel);
+    color: var(--text-primary);
+    border-right-color: var(--border);
+    scrollbar-color: var(--border) var(--bg-sidebar);
+    scrollbar-width: thin;
+}
+
+#contextPanel::-webkit-scrollbar { width: 10px; }
+#contextPanel::-webkit-scrollbar-track { background: var(--bg-sidebar); }
+#contextPanel::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border: 2px solid var(--bg-sidebar);
+    border-radius: 8px;
+}
+#contextPanel::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+.domainPanel h2 {
+    color: var(--text-primary);
+    font-size: 20px;
+    letter-spacing: 0.04em;
+}
+
+.domainPanel h3 {
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.domainPanel hr,
+#aircraftPanel hr { border-top-color: var(--border-subtle); }
+.domainPanel > p,
+#addInstructions,
+.waypointCoordinates { color: var(--text-muted); }
+
+label,
+#routeManager label,
+.aircraftInfo div,
+.waypointAltitude { color: var(--text-secondary); }
+
+input,
+select {
+    color: var(--text-primary);
+    background: var(--bg-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+}
+
+input::placeholder { color: var(--text-muted); opacity: 1; }
+select { color-scheme: dark; }
+input[type="checkbox"] { accent-color: var(--accent); }
+
+#routeManager input,
+#routeManager select,
+#aircraftPanel > input,
+#savedAircraft,
+#distanceUnit,
+#speedUnit,
+.inputUnit input,
+#waypointDialog input,
+#waypointDialog select,
+#calibrationDialog input,
+#calibrationDialog select {
+    background: var(--bg-control);
+    color: var(--text-primary);
+    border-color: var(--border);
+}
+
+.inputUnit span { color: var(--text-secondary); }
+
+.waypointItem {
+    background: var(--bg-group);
+    border-color: var(--border-subtle);
+    border-radius: var(--radius-panel);
+}
+
+.waypointTitle,
+.waypointTiming,
+.waypointDistance,
+.waypointTrack,
+.waypointFuel { color: var(--text-primary); }
+
+.aircraftInfo {
+    padding: 9px 10px;
+    background: var(--bg-group);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+}
+
+.aircraftInfo strong {
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+#fuelConsumptionError,
+#baseFactorError,
+#windError,
+#magneticDeclinationError,
+#waypointInsertionError,
+#calibrationPointError,
+#aircraftStorageStatus.error { color: var(--danger); }
+
+#calibrationMessage:not(:empty),
+#routeStorageStatus:not(:empty),
+#migrationStatus:not(:empty),
+#aircraftStorageStatus:not(:empty) {
+    color: var(--text-secondary);
+}
+
+#viewer {
+    background: var(--bg-app);
+    border-left: 1px solid var(--border-subtle);
+}
+
+#pdfDisplayFilters > summary {
+    color: var(--text-primary);
+    background: var(--bg-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+}
+
+#pdfDisplayFilters > summary:hover { background: var(--bg-control-hover); }
+
+.pdfFilterMenu {
+    color: var(--text-primary);
+    background: var(--bg-panel);
+    border-color: var(--border);
+    border-radius: var(--radius-panel);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.pdfFilterSubgroups { border-left-color: var(--border); }
+
+dialog {
+    color: var(--text-primary);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+}
+
+#waypointDialog,
+#calibrationDialog { border: 1px solid var(--border); }
+
+dialog::backdrop { background: rgba(3, 3, 6, 0.72); }
+dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius-control); }
+dialog legend { color: var(--text-secondary); }
+
+/* The official chart bitmap is intentionally left neutral. */
+#mapContainer,
+#pdfCanvas {
+    background: white;
+    filter: none;
+    opacity: 1;
+}
+
+@page {
+    size: A4 landscape;
+    margin: 12mm;
+}
+
+@media print {
+    html, body {
+        width: auto;
+        height: auto;
+        overflow: visible;
+        background: white;
+        color: black;
+    }
+
+    body > :not(#navigationPrintSheet) {
+        display: none !important;
+    }
+
+    #navigationPrintSheet {
+        display: block;
+        --print-number: 3;
+        --print-course: 7;
+        --print-distance: 4;
+        --print-ete: 4;
+        --print-fta: 3;
+        --print-ata: 3;
+        --print-radio: 10;
+        --print-altitude: 16;
+        --print-passage: 5;
+        --print-consumed: 4;
+        --print-atis-span: calc(var(--print-number) + var(--print-course) + var(--print-distance) + var(--print-ete) + var(--print-fta) + var(--print-ata) + var(--print-radio));
+        --print-column-total: calc(var(--print-atis-span) + var(--print-altitude) + var(--print-passage) + var(--print-consumed));
+        width: 100%;
+        font-family: Arial, sans-serif;
+        font-size: 9pt;
+        background: white;
+        color: black;
+        color-scheme: light;
+    }
+
+    #navigationPrintSheet h1 { font-size: 18pt; margin: 0 0 2mm; }
+    #navigationPrintSheet h2 { font-size: 13pt; margin: 0 0 2mm; overflow-wrap: anywhere; }
+
+    .printSummary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3mm 8mm;
+        margin: 0 0 3mm;
+        break-inside: avoid;
+    }
+    #navigationPrintSheet h1, #navigationPrintSheet h2 { break-after: avoid; }
+    #printReturnRoute { font-size: 13pt; border: 0.4mm solid black; padding: 2mm; margin: 0 0 3mm; break-after: avoid; }
+    .printSummary > div { break-inside: avoid; }
+    #printWind { display: flex; align-items: center; gap: 1mm; white-space: nowrap; }
+    #printWindArrow { width: 5mm; height: 5mm; fill: none; stroke: currentColor; stroke-width: 1.5; }
+    #printWindArrow[visibility="hidden"] { display: none; }
+    .printSummary dt { font-size: 8pt; }
+    .printSummary dd { margin: 1mm 0 0; font-weight: bold; }
+    #printPassengerWeight.danger { color: #b00020; }
+
+    .navigationPrintTable {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        font-variant-numeric: tabular-nums;
+    }
+    .navigationPrintTable thead { display: table-header-group; }
+    .navigationPrintTable tr { break-inside: avoid; page-break-inside: avoid; }
+    .navigationPrintTable th, .navigationPrintTable td {
+        border: 0.2mm solid #555;
+        background: white;
+        color: black;
+        padding: 2.2mm 1mm;
+        text-align: center;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .navigationPrintTable th { font-size: 8pt; padding-top: 1mm; padding-bottom: 1mm; }
+    .navigationPrintTable .navigationLegRow > td,
+    .navigationPrintTable .navigationTotalRow > td { padding-top: 1mm; padding-bottom: 1mm; }
+    .navigationPrintTable td:nth-child(2) {
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .navigationPrintTable td.navigationWaypointName,
+    .navigationPrintTable .navigationLegRow > td { text-align: center; }
+    .navigationPrintTable td.navigationHandwritingCell {
+        height: 9mm;
+        padding: 0.8mm;
+        text-align: left;
+        vertical-align: top;
+        font-size: 6.5pt;
+        font-weight: 400;
+        color: #333;
+    }
+    .navigationPrintTable .navigationAltitudeCell {
+        white-space: normal;
+        overflow-wrap: normal;
+    }
+    .navigationPrintTable .navigationCompactCell {
+        padding-left: 0.5mm;
+        padding-right: 0.5mm;
+    }
+    .navigationPrintTable .navigationTotalRow > td {
+        font-weight: 700;
+        border-top-width: 0.5mm;
+        text-align: center;
+    }
+    .printNumber { width: calc(var(--print-number) * 1%); }
+    .printLeftCourse { width: calc(var(--print-course) * 1%); }
+    .printLeftDistance { width: calc(var(--print-distance) * 1%); }
+    .printLeftEte { width: calc(var(--print-ete) * 1%); }
+    .printFta { width: calc(var(--print-fta) * 1%); }
+    .printAta { width: calc(var(--print-ata) * 1%); }
+    /* Retain the 59% declared sum so the approved left widths stay unchanged.
+       RADIO takes its handwriting space only from altitude. */
+    .printRadio { width: calc(var(--print-radio) * 1%); }
+    .printAltitude { width: calc(var(--print-altitude) * 1%); }
+    .printPassage { width: calc(var(--print-passage) * 1%); }
+    .printConsumed { width: calc(var(--print-consumed) * 1%); }
+
+    .printAtis {
+        /* Same normalized column weights as navigation, including collapsed border. */
+        width: calc((100% - 1px) * var(--print-atis-span) / var(--print-column-total) + 0.5px);
+        table-layout: fixed;
+        border-collapse: collapse;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        font-size: 6pt;
+    }
+    .printAtisDeparture { margin-bottom: 3mm; }
+    .printAtisArrival { margin-top: 3mm; }
+    .printAtis th, .printAtis td {
+        border: 0.2mm solid #555;
+        padding: 0.3mm;
+        background: white;
+        color: black;
+        font-weight: normal;
+    }
+    .printAtis .atisHead { height: 4mm; }
+    .printAtis .atisHead th { text-align: center; white-space: nowrap; }
+    .printAtis .atisContext { border: none; text-align: left; font-weight: bold; }
+    .printAtis .atisWriting { height: 7mm; }
+    .printAtis .atisWriting th { text-align: left; }
+}

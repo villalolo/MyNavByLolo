@@ -1,0 +1,48 @@
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "Nimes-Candi",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 80,
+  "fuelConsumptionLph": 15,
+  "windDirectionTrueDeg": 0,
+  "windSpeedKt": 0,
+  "magneticDeclinationDeg": 2.1,
+  "timerIntervalMinutes": 1,
+  "timerStartWaypointId": "e4977355-3611-48c6-9a98-59c4881dd25f",
+  "waypoints": [
+    {
+      "id": "e4977355-3611-48c6-9a98-59c4881dd25f",
+      "name": "LFME",
+      "altitude": 700,
+      "altitudeReference": null,
+      "x": 1501.906851448436,
+      "y": 824.0834002317499
+    },
+    {
+      "id": "43d82bb8-99bb-4802-a4be-d196793224b1",
+      "name": "CRT GARON",
+      "altitude": 900,
+      "altitudeReference": null,
+      "x": 1517.8857508783317,
+      "y": 819.9332741784474
+    },
+    {
+      "id": "c8c68e75-ff38-44f0-bcc0-5350dc73c6dc",
+      "name": "AS",
+      "altitude": 1000,
+      "altitudeReference": null,
+      "x": 1317.888,
+      "y": 1039.872
+    },
+    {
+      "id": "cffafc7a-cf33-4063-895e-4a22735d2f00",
+      "name": "LFNG",
+      "altitude": 1000,
+      "altitudeReference": null,
+      "x": 1197.568,
+      "y": 1144.832
+    }
+  ]
+}

@@ -1,0 +1,2753 @@
+import * as pdfjsLib
+    from "../node_modules/pdfjs-dist/build/pdf.mjs";
+import { installMapPrinting } from "./map-print.mjs";
+import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
+
+import { parseCalibration, degreesMinutesToDecimal, formatCoordinate,
+    formatTrueBearing, updateWaypointGeography } from "./geography.mjs";
+import { isValidFuelConsumption, formatFuelLiters, updateFuelConsumptionFromTimes,
+    buildNavigationSheetWithUnits, distanceFromNM, speedFromKt, speedToKt,
+    baseFactorFromSpeed, speedFromBaseFactor, formatEditableNumber, formatWindIndicator } from "./navigation-sheet.mjs";
+import { applyWindNavigation } from "./wind-navigation.mjs";
+import { timerConfiguration, routeTimeMarkers, timerTickGeometry } from "./route-time-markers.mjs";
+import { DEFAULT_SIDEBAR_DOMAIN, selectSidebarDomain } from "./sidebar-domains.mjs";
+import { calculateRenderRegion, regionContainsViewport, zoomCenterPosition, canvasPointToPdf }
+    from "./viewport-render.mjs";
+import { APPEND_WAYPOINT, waypointInsertionChoices, insertWaypoint, effectiveRouteOrder }
+    from "./waypoint-order.mjs";
+import { formatWaypointAltitude, parseWaypointAltitude, updateWaypointAltitude }
+    from "./waypoint-altitude.mjs";
+import { calculateFuelPlan, formatFuelPlan, calculateAvailablePassengerWeightKg,
+    formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
+import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
+    DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList, createPdfOperationsFilter,
+    summarizePdfOperators } from "./pdf-content-filter.mjs";
+
+
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "../node_modules/pdfjs-dist/build/pdf.worker.mjs";
+
+
+const PDF_URL =
+    "/maps/marseille-2026.pdf";
+
+const CALIBRATION_URL =
+    "/maps/marseille-2026.calibration.json";
+
+const MAP_PAGE = 3;
+
+
+// ==================================================
+// CONSTANTS
+// ==================================================
+
+const DEFAULT_CALIBRATION_VERTICAL_NM = 30;
+
+
+// ==================================================
+// DOM
+// ==================================================
+
+const canvas =
+    document.getElementById("pdfCanvas");
+
+const context =
+    canvas.getContext("2d");
+
+const overlay =
+    document.getElementById("waypointOverlay");
+
+const mapContainer =
+    document.getElementById("mapContainer");
+
+const viewer =
+    document.getElementById("viewer");
+
+const status =
+    document.getElementById("status");
+
+const zoomIndicator =
+    document.getElementById("zoomIndicator");
+
+const pdfFilterControls = {
+    images: document.getElementById("pdfFilterImages"),
+    vectors: document.getElementById("pdfFilterVectors"),
+    text: document.getElementById("pdfFilterText"),
+    other: document.getElementById("pdfFilterOther")
+};
+const pdfSubfilterControls = {
+    "image-tiles": document.getElementById("pdfSubImageTiles"),
+    "image-large": document.getElementById("pdfSubImageLarge"),
+    "vector-neutral": document.getElementById("pdfSubVectorNeutral"),
+    "vector-blue": document.getElementById("pdfSubVectorBlue"),
+    "vector-red": document.getElementById("pdfSubVectorRed"),
+    "vector-green": document.getElementById("pdfSubVectorGreen"),
+    "vector-other": document.getElementById("pdfSubVectorOther"),
+    "text-neutral": document.getElementById("pdfSubTextNeutral"),
+    "text-blue-green": document.getElementById("pdfSubTextBlueGreen"),
+    "text-warm": document.getElementById("pdfSubTextWarm")
+};
+const pdfSubgroupsByFamily = {
+    images: ["image-tiles", "image-large"],
+    vectors: ["vector-neutral", "vector-blue", "vector-red", "vector-green", "vector-other"],
+    text: ["text-neutral", "text-blue-green", "text-warm"], other: []
+};
+
+const waypointList =
+    document.getElementById("waypointList");
+
+const dialog =
+    document.getElementById("waypointDialog");
+
+const waypointForm =
+    document.getElementById("waypointForm");
+
+const waypointName =
+    document.getElementById("waypointName");
+
+const waypointAltitude =
+    document.getElementById("waypointAltitude");
+
+const waypointAltitudeReference = document.getElementById("waypointAltitudeReference");
+const waypointAltitudeError = document.getElementById("waypointAltitudeError");
+const waypointDialogTitle = document.getElementById("waypointDialogTitle");
+const saveWaypointButton = document.getElementById("saveWaypoint");
+
+const waypointInsertion =
+    document.getElementById("waypointInsertion");
+
+const waypointInsertionError =
+    document.getElementById("waypointInsertionError");
+
+const aircraftSpeed =
+    document.getElementById("aircraftSpeed");
+
+const distanceUnit = document.getElementById("distanceUnit");
+const speedUnit = document.getElementById("speedUnit");
+const speedUnitLabel = document.getElementById("speedUnitLabel");
+const baseFactor = document.getElementById("baseFactor");
+const baseFactorUnit = document.getElementById("baseFactorUnit");
+const baseFactorError = document.getElementById("baseFactorError");
+
+if (!['NM', 'km'].includes(distanceUnit.value)) distanceUnit.value = 'NM';
+if (!['kt', 'km/h'].includes(speedUnit.value)) speedUnit.value = 'kt';
+
+const fuelConsumption = document.getElementById("fuelConsumption");
+const fuelConsumptionError = document.getElementById("fuelConsumptionError");
+const totalFuelElement = document.getElementById("totalFuel");
+const windDirection = document.getElementById("windDirection");
+const windSpeed = document.getElementById("windSpeed");
+const windSpeedUnitLabel = document.getElementById("windSpeedUnitLabel");
+const magneticDeclination = document.getElementById("magneticDeclination");
+const windError = document.getElementById("windError");
+const magneticDeclinationError = document.getElementById("magneticDeclinationError");
+
+const totalDistanceElement =
+    document.getElementById("totalDistance");
+
+const totalTimeElement =
+    document.getElementById("totalTime");
+
+const domainButtons = Object.fromEntries([...document.querySelectorAll(".domainButton")]
+    .map(button => [button.dataset.domain, button]));
+const domainPanels = Object.fromEntries([...document.querySelectorAll(".domainPanel")]
+    .map(panel => [panel.dataset.domainPanel, panel]));
+let selectedSidebarDomain = selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, domainButtons, domainPanels);
+for (const [domain, button] of Object.entries(domainButtons)) {
+    button.addEventListener("click", () => {
+        selectedSidebarDomain = selectSidebarDomain(domain, domainButtons, domainPanels);
+    });
+}
+
+const calibrateBtn =
+    document.getElementById("calibrateBtn");
+
+
+// ==================================================
+// STATE
+// ==================================================
+
+let pdfPage = null;
+let pdfRenderOperatorList = null;
+let pdfOperatorAnalysis = null;
+
+let zoom = 1.0;
+let canonicalSpeedKt = 90;
+let canonicalWindSpeedKt = 0;
+
+const MIN_ZOOM = 0.50;
+const MAX_ZOOM = 5.00;
+const ZOOM_FACTOR = 1.25;
+
+let rendering = false;
+let renderedRegion = null;
+let canvasRegion = null;
+let renderAfterCurrent = false;
+let scrollRenderTimer = null;
+let mapLoadPromise = null;
+const renderIdleWaiters = [];
+const RENDER_OVERSCAN_FACTOR = 0.5;
+const SCROLL_RENDER_DELAY_MS = 100;
+
+
+// --------------------------------------------------
+// WAYPOINT STATE
+// --------------------------------------------------
+
+let waypoints = [];
+
+let addWaypointMode = false;
+let pendingPoint = null;
+let editingWaypointId = null;
+
+
+// --------------------------------------------------
+// CALIBRATION STATE
+// --------------------------------------------------
+
+let calibrationMode = false;
+let calibrationStep = 0;
+
+let calibrationPoints = [];
+
+const calibrationNames =
+    ["A", "B", "C", "D"];
+
+let calibrationVerticalNM =
+    DEFAULT_CALIBRATION_VERTICAL_NM;
+
+let nmPerPdfUnit = null;
+let geographicTransform = null;
+let calibrationDocument = null;
+let calibrationDraft = [];
+let pendingCalibrationPoint = null;
+let calibrationDirty = false;
+let calibrationSaving = false;
+const calibrationDialog = document.getElementById("calibrationDialog");
+const calibrationForm = document.getElementById("calibrationForm");
+const calibrationMessage = document.getElementById("calibrationMessage");
+const saveCalibrationButton = document.getElementById("saveCalibration");
+const cancelCalibrationButton = document.getElementById("cancelCalibration");
+
+function updateCalibrationInfo(warning = "") {
+    document.getElementById("calibrationInfo").textContent = geographicTransform
+        ? "Géographie locale approximative — écart maximal aux contrôles : " +
+            geographicTransform.maxResidualNM.toFixed(3) + " NM (RMS " +
+            geographicTransform.rmsResidualNM.toFixed(3) + " NM)."
+        : "Coordonnées et route vraie indisponibles : renseigne les quatre points géographiques.";
+    if (warning) calibrationMessage.textContent = warning;
+    saveCalibrationButton.disabled = !calibrationDirty || calibrationMode || calibrationSaving;
+    cancelCalibrationButton.hidden = !calibrationMode;
+    calibrateBtn.disabled = calibrationSaving;
+}
+
+
+// ==================================================
+// LOAD CALIBRATION FILE
+// ==================================================
+
+async function loadCalibration() {
+    try {
+        const response = await fetch(CALIBRATION_URL, { cache: "no-store" });
+        if (!response.ok) throw new Error("Chargement calibration : HTTP " + response.status);
+        const parsed = parseCalibration(await response.json());
+        calibrationDocument = parsed.document;
+        calibrationPoints = parsed.points;
+        calibrationVerticalNM = parsed.document.verticalDistanceNM;
+        geographicTransform = parsed.transform;
+        calibrationDirty = false;
+        updateCalibrationInfo(parsed.warning);
+        return calculateCalibrationScale();
+    } catch (error) {
+        console.error(error);
+        calibrationPoints = [];
+        nmPerPdfUnit = null;
+        geographicTransform = null;
+        calibrationDocument = null;
+        updateCalibrationInfo(error.message);
+        return false;
+    }
+}
+
+
+// ==================================================
+// CALCULATE CALIBRATION SCALE
+// ==================================================
+
+function calculateCalibrationScale() {
+
+    if (
+        calibrationPoints.length !== 4
+    ) {
+
+        nmPerPdfUnit = null;
+
+        return false;
+    }
+
+
+    const A =
+        calibrationPoints[0];
+
+    const B =
+        calibrationPoints[1];
+
+    const C =
+        calibrationPoints[2];
+
+    const D =
+        calibrationPoints[3];
+
+
+    // Left vertical side A -> B
+
+    const leftSide =
+        Math.hypot(
+            B.x - A.x,
+            B.y - A.y
+        );
+
+
+    // Right vertical side D -> C
+
+    const rightSide =
+        Math.hypot(
+            C.x - D.x,
+            C.y - D.y
+        );
+
+
+    const averageVertical =
+        (
+            leftSide +
+            rightSide
+        ) / 2;
+
+
+    if (averageVertical <= 0) {
+
+        nmPerPdfUnit = null;
+
+        return false;
+    }
+
+
+    nmPerPdfUnit =
+        calibrationVerticalNM /
+        averageVertical;
+
+
+    console.log(
+        "AB:",
+        leftSide.toFixed(3),
+        "PDF units"
+    );
+
+
+    console.log(
+        "DC:",
+        rightSide.toFixed(3),
+        "PDF units"
+    );
+
+
+    console.log(
+        "Moyenne:",
+        averageVertical.toFixed(3),
+        "PDF units"
+    );
+
+
+    console.log(
+        "Calibration:",
+        nmPerPdfUnit.toFixed(8),
+        "NM / PDF unit"
+    );
+
+
+    return true;
+}
+
+
+// ==================================================
+// LOAD MAP
+// ==================================================
+
+async function loadMap() {
+
+    status.textContent =
+        "Chargement PDF...";
+
+
+    const loadingTask =
+        pdfjsLib.getDocument({
+            url: PDF_URL
+        });
+
+
+    loadingTask.onProgress =
+        progress => {
+
+            if (progress.total) {
+
+                const percent =
+                    Math.round(
+                        progress.loaded /
+                        progress.total *
+                        100
+                    );
+
+
+                status.textContent =
+                    `Chargement : ${percent}%`;
+            }
+        };
+
+
+    const pdf =
+        await loadingTask.promise;
+
+
+    pdfPage =
+        await pdf.getPage(
+            MAP_PAGE
+        );
+
+
+    // ----------------------------------------------
+    // Load map calibration
+    // ----------------------------------------------
+
+    const calibrationLoaded =
+        await loadCalibration();
+
+
+    if (calibrationLoaded) {
+
+        calculateNavigation();
+
+        updateWaypointList();
+    }
+
+
+    await renderMap();
+}
+
+
+// ==================================================
+// PDF RENDER
+// ==================================================
+
+async function renderMap({ centerPdf = null } = {}) {
+
+    if (
+        !pdfPage
+    )
+        return;
+
+    if (rendering) {
+        renderAfterCurrent = true;
+        return;
+    }
+
+
+    rendering = true;
+
+
+    status.textContent =
+        "Rendu...";
+
+
+    const viewport =
+        pdfPage.getViewport({
+            scale: zoom
+        });
+
+    const mapWidth = Math.floor(viewport.width);
+    const mapHeight = Math.floor(viewport.height);
+    mapContainer.style.width = `${mapWidth}px`;
+    mapContainer.style.height = `${mapHeight}px`;
+
+
+    overlay.setAttribute(
+        "width",
+        mapWidth
+    );
+
+
+    overlay.setAttribute(
+        "height",
+        mapHeight
+    );
+
+
+    overlay.setAttribute(
+        "viewBox",
+        `0 0 ${mapWidth} ${mapHeight}`
+    );
+
+    if (centerPdf) {
+        viewer.scrollLeft = Math.max(0, Math.min(mapWidth - viewer.clientWidth,
+            centerPdf.x * zoom - viewer.clientWidth / 2));
+        viewer.scrollTop = Math.max(0, Math.min(mapHeight - viewer.clientHeight,
+            centerPdf.y * zoom - viewer.clientHeight / 2));
+    }
+
+    const region = calculateRenderRegion({
+        scrollLeft: viewer.scrollLeft, scrollTop: viewer.scrollTop,
+        clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
+        mapWidth, mapHeight, overscanFactor: RENDER_OVERSCAN_FACTOR
+    });
+    if (!region || region.width <= 0 || region.height <= 0) {
+        rendering = false;
+        renderAfterCurrent = false;
+        resolveRenderIdleWaiters();
+        return;
+    }
+
+    canvas.width = region.width;
+    canvas.height = region.height;
+    canvas.style.left = `${region.left}px`;
+    canvas.style.top = `${region.top}px`;
+    canvasRegion = region;
+    renderedRegion = null;
+    let renderSucceeded = false;
+
+
+    try {
+
+        const operationsFilter = getCurrentPdfOperationsFilter();
+
+        const renderTask = pdfPage.render({
+
+            canvasContext:
+                context,
+
+            viewport:
+                viewport,
+
+            transform:
+                [1, 0, 0, 1, -region.left, -region.top],
+
+            operationsFilter
+
+        });
+        // PDF.js 6.3.289 exposes only the operation index to operationsFilter.
+        // The public getOperatorList() stream has different indexes, so cache
+        // the exact display list owned by the first, unfiltered render task.
+        pdfRenderOperatorList ??= renderTask._internalRenderTask.operatorList;
+        await renderTask.promise;
+        pdfOperatorAnalysis ??= analyzePdfOperatorList(pdfRenderOperatorList,
+            createPdfOperationClassifier(pdfjsLib.OPS), imageId => {
+                try { return pdfPage.objs.get(imageId); } catch { return null; }
+            });
+        const filterState = currentPdfFilters();
+        if ((!Object.values(filterState.masters).every(Boolean) ||
+            !Object.values(filterState.subgroups).every(Boolean)) && !operationsFilter) {
+            renderAfterCurrent = true;
+        }
+
+        renderedRegion = region;
+        renderSucceeded = true;
+
+
+        zoomIndicator.textContent =
+            `Zoom : ${Math.round(zoom * 100)}%`;
+
+
+        if (nmPerPdfUnit) {
+
+            status.textContent =
+                "Carte prête — calibration chargée";
+
+        }
+
+        else {
+
+            status.textContent =
+                "Carte prête — calibration nécessaire";
+        }
+
+
+        drawOverlay();
+
+    }
+
+    catch (error) {
+
+        console.error(
+            error
+        );
+
+
+        status.textContent =
+            "Erreur de rendu";
+    }
+
+    finally {
+
+        rendering = false;
+        if (renderSucceeded && renderAfterCurrent) {
+            renderAfterCurrent = false;
+            clearTimeout(scrollRenderTimer);
+            queueMicrotask(() => renderMap());
+        } else {
+            renderAfterCurrent = false;
+            if (renderSucceeded) scheduleVisibleRegionRender();
+            resolveRenderIdleWaiters();
+        }
+    }
+}
+
+function currentPdfFilters() {
+    return {
+        masters: Object.fromEntries(Object.entries(pdfFilterControls)
+            .map(([family, control]) => [family, control.checked])),
+        subgroups: Object.fromEntries(Object.entries(pdfSubfilterControls)
+            .map(([group, control]) => [group, control.checked]))
+    };
+}
+
+function getPdfOperatorAnalysis() {
+    if (!pdfRenderOperatorList || !pdfOperatorAnalysis) {
+        throw new Error("Le premier rendu PDF normal n'est pas encore terminÃ©");
+    }
+    return { operatorList: pdfRenderOperatorList, ...pdfOperatorAnalysis };
+}
+
+function getCurrentPdfOperationsFilter() {
+    const enabled = currentPdfFilters();
+    if (Object.values(enabled.masters).every(Boolean) && Object.values(enabled.subgroups).every(Boolean)) return null;
+    if (!pdfOperatorAnalysis) return null;
+    const { families, subgroups } = getPdfOperatorAnalysis();
+    return createPdfOperationsFilter(families, enabled.masters, subgroups, enabled.subgroups);
+}
+
+window.MyNavAIPdfDiagnostics = Object.freeze({
+    async summarizePage3() {
+        if (!pdfPage) throw new Error("La page PDF 3 n'est pas encore chargÃ©e");
+        await waitForRenderIdle();
+        const { operatorList, families, counts, styles } = getPdfOperatorAnalysis();
+        const summary = summarizePdfOperators(operatorList, families, pdfjsLib.OPS);
+        console.table({ total: summary.total, images: summary.images, vectors: summary.vectors,
+            text: summary.text, other: summary.other, support: summary.support });
+        console.table(Object.fromEntries(Object.entries(counts).map(([group, count]) =>
+            [group, { count, styles: styles[group].join(", ") }])));
+        return { ...summary, subgroups: counts, subgroupStyles: styles };
+    }
+});
+
+function waitForRenderIdle() {
+    if (!rendering && !renderAfterCurrent) return Promise.resolve();
+    return new Promise(resolve => renderIdleWaiters.push(resolve));
+}
+
+function resolveRenderIdleWaiters() {
+    for (const resolve of renderIdleWaiters.splice(0)) resolve();
+}
+
+function scheduleVisibleRegionRender() {
+    if (!pdfPage) return;
+    if (regionContainsViewport(renderedRegion, viewer.scrollLeft, viewer.scrollTop,
+        viewer.clientWidth, viewer.clientHeight)) return;
+    clearTimeout(scrollRenderTimer);
+    scrollRenderTimer = setTimeout(() => renderMap(), SCROLL_RENDER_DELAY_MS);
+}
+
+viewer.addEventListener("scroll", scheduleVisibleRegionRender, { passive: true });
+window.addEventListener("resize", scheduleVisibleRegionRender);
+
+function rerenderPdfFilters() {
+    renderedRegion = null;
+    clearTimeout(scrollRenderTimer);
+    if (rendering) renderAfterCurrent = true;
+    else renderMap();
+}
+
+for (const [family, control] of Object.entries(pdfFilterControls)) {
+    control.checked = DEFAULT_PDF_FILTERS[family];
+    control.addEventListener("change", () => {
+        for (const subgroup of pdfSubgroupsByFamily[family]) {
+            pdfSubfilterControls[subgroup].disabled = !control.checked;
+        }
+        rerenderPdfFilters();
+    });
+}
+for (const [subgroup, control] of Object.entries(pdfSubfilterControls)) {
+    control.checked = DEFAULT_PDF_SUBGROUPS[subgroup];
+    control.addEventListener("change", rerenderPdfFilters);
+}
+
+async function changeZoom(newZoom) {
+    if (rendering || newZoom === zoom) return;
+    const oldZoom = zoom;
+    zoom = newZoom;
+    const baseViewport = pdfPage?.getViewport({ scale: 1 });
+    const target = baseViewport && zoomCenterPosition({
+        scrollLeft: viewer.scrollLeft, scrollTop: viewer.scrollTop,
+        clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
+        oldZoom, newZoom: zoom,
+        mapWidth: Math.floor(baseViewport.width * zoom),
+        mapHeight: Math.floor(baseViewport.height * zoom)
+    });
+    await renderMap({ centerPdf: target ? {
+        x: (target.left + viewer.clientWidth / 2) / zoom,
+        y: (target.top + viewer.clientHeight / 2) / zoom
+    } : null });
+}
+
+
+// ==================================================
+// ZOOM
+// ==================================================
+
+document
+    .getElementById("zoomIn")
+    .addEventListener(
+        "click",
+        async () => {
+
+            if (rendering)
+                return;
+
+
+            await changeZoom(
+                Math.min(
+                    MAX_ZOOM,
+                    zoom * ZOOM_FACTOR
+                )
+            );
+        }
+    );
+
+
+document
+    .getElementById("zoomOut")
+    .addEventListener(
+        "click",
+        async () => {
+
+            if (rendering)
+                return;
+
+
+            await changeZoom(
+                Math.max(
+                    MIN_ZOOM,
+                    zoom / ZOOM_FACTOR
+                )
+            );
+        }
+    );
+
+
+document
+    .getElementById("zoomReset")
+    .addEventListener(
+        "click",
+        async () => {
+
+            if (rendering)
+                return;
+
+
+            await changeZoom(1.0);
+        }
+    );
+
+
+// ==================================================
+// ROUTE VIEWPORT FIT (PDF coordinates only; no navigation state is changed)
+// ==================================================
+
+function routeViewportFit(points, width, height, minZoom, maxZoom) {
+    if (!points.length || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const point of points) {
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+        minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+        minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+    }
+    const paddingX = (maxX - minX) * 0.10, paddingY = (maxY - minY) * 0.10;
+    const left = minX - paddingX, right = maxX + paddingX;
+    const top = minY - paddingY, bottom = maxY + paddingY;
+    // A single location (including coincident waypoints) uses 100%. A flat
+    // axis imposes no fit constraint; short routes remain capped by maxZoom.
+    const requiredZoom = right === left && bottom === top ? 1 : Math.min(
+        right > left ? width / (right - left) : Infinity,
+        bottom > top ? height / (bottom - top) : Infinity
+    );
+    return { left, right, top, bottom, centerX: (minX + maxX) / 2, centerY: (minY + maxY) / 2,
+        zoom: Math.max(minZoom, Math.min(maxZoom, requiredZoom)), limited: requiredZoom < minZoom };
+}
+
+function routeViewportScroll(fit, scale, width, height, mapWidth, mapHeight) {
+    const clamp = (value, maximum) => Math.max(0, Math.min(Math.max(0, maximum), value));
+    return {
+        left: clamp(fit.centerX * scale - width / 2, mapWidth - width),
+        top: clamp(fit.centerY * scale - height / 2, mapHeight - height)
+    };
+}
+
+async function centerRouteViewport({ waitForMap = false } = {}) {
+    if (waitForMap && mapLoadPromise) await mapLoadPromise;
+    await waitForRenderIdle();
+    if (!pdfPage || !waypoints.length) return;
+    clearTimeout(scrollRenderTimer);
+    let fit = routeViewportFit(waypoints, viewer.clientWidth, viewer.clientHeight, MIN_ZOOM, MAX_ZOOM);
+    if (!fit) return;
+    zoom = fit.zoom;
+    await renderMap({ centerPdf: { x: fit.centerX, y: fit.centerY } });
+    // Rendering can introduce scrollbars. Re-measure the real available area
+    // and only reduce zoom if needed, avoiding scrollbar appearance oscillation.
+    const adjusted = routeViewportFit(waypoints, viewer.clientWidth, viewer.clientHeight, MIN_ZOOM, MAX_ZOOM);
+    if (!adjusted) return;
+    fit = adjusted;
+    if (fit.zoom < zoom) {
+        zoom = fit.zoom;
+        await renderMap({ centerPdf: { x: fit.centerX, y: fit.centerY } });
+    }
+    const scroll = routeViewportScroll(fit, zoom, viewer.clientWidth, viewer.clientHeight,
+        Number.parseFloat(mapContainer.style.width), Number.parseFloat(mapContainer.style.height));
+    viewer.scrollLeft = scroll.left;
+    viewer.scrollTop = scroll.top;
+    scheduleVisibleRegionRender();
+    if (fit.limited) status.textContent = "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges.";
+}
+
+document.getElementById("centerRoute").addEventListener("click", () => centerRouteViewport());
+
+// ==================================================
+// ADD WAYPOINT MODE
+// ==================================================
+
+document
+    .getElementById("addWaypoint")
+    .addEventListener(
+        "click",
+        () => {
+
+            if (calibrationMode) cancelManualCalibration();
+
+            addWaypointMode =
+                true;
+
+
+            canvas.style.cursor =
+                "crosshair";
+
+
+            status.textContent =
+                "Clique sur la carte pour ajouter le waypoint";
+        }
+    );
+
+
+// ==================================================
+// CALIBRATION MODE
+// ==================================================
+
+const calibrationPositions = ["bas gauche", "haut gauche", "haut droit", "bas droit"];
+
+function calibrationPrompt() {
+    status.textContent = "CALIBRATION — clique " + calibrationNames[calibrationStep] +
+        " (" + calibrationPositions[calibrationStep] + ")";
+}
+
+function cancelManualCalibration() {
+    calibrationMode = false;
+    calibrationDraft = [];
+    pendingCalibrationPoint = null;
+    if (calibrationDialog.open) calibrationDialog.close();
+    canvas.style.cursor = "default";
+    calibrationMessage.textContent = "Calibration annulée — calibration précédente conservée.";
+    updateCalibrationInfo();
+    drawOverlay();
+}
+
+calibrateBtn.addEventListener("click", () => {
+    if (!pdfPage || rendering || calibrationSaving) {
+        status.textContent = "Attends la fin du chargement de la carte";
+        return;
+    }
+    addWaypointMode = false;
+    pendingPoint = null;
+    calibrationMode = true;
+    calibrationStep = 0;
+    calibrationDraft = [];
+    pendingCalibrationPoint = null;
+    canvas.style.cursor = "crosshair";
+    calibrationMessage.textContent = "Clique A, B, C, D et saisis les coordonnées exactes. La calibration active reste utilisée jusqu'à validation des quatre points.";
+    updateCalibrationInfo();
+    calibrationPrompt();
+    drawOverlay();
+});
+
+cancelCalibrationButton.addEventListener("click", cancelManualCalibration);
+document.getElementById("cancelCalibrationPoint").addEventListener("click", cancelManualCalibration);
+calibrationDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    cancelManualCalibration();
+});
+
+calibrationForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!pendingCalibrationPoint) return;
+    try {
+        const point = {
+            ...pendingCalibrationPoint,
+            latitude: degreesMinutesToDecimal(
+                document.getElementById("latitudeDegrees").value,
+                document.getElementById("latitudeMinutes").value,
+                document.getElementById("latitudeHemisphere").value, "latitude"),
+            longitude: degreesMinutesToDecimal(
+                document.getElementById("longitudeDegrees").value,
+                document.getElementById("longitudeMinutes").value,
+                document.getElementById("longitudeHemisphere").value, "longitude")
+        };
+        const candidate = [...calibrationDraft, point];
+        // Validate the whole geometry before replacing the active calibration.
+        if (candidate.length === 4) finishCalibration(candidate);
+        else calibrationDraft = candidate;
+        pendingCalibrationPoint = null;
+        calibrationDialog.close();
+        calibrationStep = candidate.length;
+        if (calibrationMode) calibrationPrompt();
+        drawOverlay();
+    } catch (error) {
+        document.getElementById("calibrationPointError").textContent = error.message;
+    }
+});
+
+saveCalibrationButton.addEventListener("click", async () => {
+    if (!calibrationDirty || calibrationMode || calibrationSaving || !calibrationDocument) return;
+    calibrationSaving = true;
+    updateCalibrationInfo();
+    try {
+        await routeRequest("/api/calibration", {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(calibrationDocument)
+        });
+        calibrationDirty = false;
+        calibrationMessage.textContent = "Calibration enregistrée dans maps/marseille-2026.calibration.json.";
+    } catch (error) {
+        console.error(error);
+        calibrationMessage.textContent = "Non enregistrée — " + error.message;
+    } finally {
+        calibrationSaving = false;
+        updateCalibrationInfo();
+    }
+});
+
+
+// ==================================================
+// MAP CLICK
+// ==================================================
+
+function populateWaypointInsertion() {
+    waypointInsertion.replaceChildren(...waypointInsertionChoices(effectiveRouteOrder(waypoints, reverseRoute.checked))
+        .map(choice => new Option(choice.label, choice.value)));
+    waypointInsertion.value = APPEND_WAYPOINT;
+}
+
+function openWaypointEditor(waypoint) {
+    editingWaypointId = waypoint.id;
+    pendingPoint = null;
+    waypointDialogTitle.textContent = "Modifier le waypoint";
+    saveWaypointButton.textContent = "Enregistrer";
+    waypointName.value = waypoint.name;
+    waypointAltitude.value = Number.isFinite(waypoint.altitude) ? waypoint.altitude : "";
+    waypointAltitudeReference.value = waypoint.altitudeReference || "QNH";
+    waypointInsertion.closest("label").hidden = true;
+    waypointInsertionError.textContent = "";
+    waypointAltitudeError.textContent = "";
+    dialog.showModal();
+    waypointName.select();
+}
+
+function prepareNewWaypointDialog() {
+    editingWaypointId = null;
+    waypointDialogTitle.textContent = "Nouveau waypoint";
+    saveWaypointButton.textContent = "Ajouter";
+    waypointAltitude.value = "";
+    waypointAltitudeReference.value = "QNH";
+    waypointInsertion.closest("label").hidden = false;
+    waypointAltitudeError.textContent = "";
+}
+
+canvas.addEventListener(
+    "click",
+    event => {
+
+        const rect =
+            canvas.getBoundingClientRect();
+
+
+        const screenX =
+            event.clientX -
+            rect.left;
+
+
+        const screenY =
+            event.clientY -
+            rect.top;
+
+
+        const pdfPoint = canvasPointToPdf(screenX, screenY, canvasRegion, zoom);
+        if (!pdfPoint) return;
+        const pdfX = pdfPoint.x;
+        const pdfY = pdfPoint.y;
+
+
+        // ==========================================
+        // CALIBRATION CLICK
+        // ==========================================
+
+        if (calibrationMode) {
+            if (rendering || calibrationDialog.open) return;
+            pendingCalibrationPoint = { name: calibrationNames[calibrationStep], x: pdfX, y: pdfY };
+            calibrationForm.reset();
+            document.getElementById("calibrationPointTitle").textContent =
+                "Point " + pendingCalibrationPoint.name + " — " + calibrationPositions[calibrationStep];
+            document.getElementById("calibrationPointError").textContent = "";
+            calibrationDialog.showModal();
+            document.getElementById("latitudeDegrees").focus();
+            drawOverlay();
+            return;
+        }
+
+
+        // ==========================================
+        // WAYPOINT CLICK
+        // ==========================================
+
+        if (!addWaypointMode)
+            return;
+
+
+        pendingPoint = {
+
+            x:
+                pdfX,
+
+            y:
+                pdfY
+        };
+
+
+        waypointName.value =
+            `WP${waypoints.length + 1}`;
+
+
+        prepareNewWaypointDialog();
+
+        populateWaypointInsertion();
+        waypointInsertionError.textContent = "";
+
+
+        dialog.showModal();
+
+
+        waypointName.select();
+    }
+);
+
+
+// ==================================================
+// FINISH MANUAL CALIBRATION
+// ==================================================
+
+function finishCalibration(points) {
+    const parsed = parseCalibration({
+        map: "marseille-2026.pdf",
+        page: MAP_PAGE,
+        calibrationType: "latitude-scale",
+        latitudeSpanDegrees: calibrationDocument?.latitudeSpanDegrees ?? 0.5,
+        verticalDistanceNM: calibrationVerticalNM,
+        points: Object.fromEntries(points.map(({ name, ...point }) => [name, point]))
+    }, { strict: true });
+    calibrationPoints = parsed.points;
+    calibrationDocument = parsed.document;
+    geographicTransform = parsed.transform;
+    calibrationMode = false;
+    calibrationDraft = [];
+    calibrationDirty = true;
+    canvas.style.cursor = "default";
+    calculateCalibrationScale();
+    calculateNavigation();
+    updateWaypointList();
+    updateCalibrationInfo();
+    calibrationMessage.textContent = "Calibration appliquée, non enregistrée. Clique « Enregistrer la calibration » pour la conserver.";
+    status.textContent = "Calibration géographique prête";
+    console.log("JSON calibration:", JSON.stringify(calibrationDocument, null, 4));
+}
+
+
+// ==================================================
+// SAVE WAYPOINT
+// ==================================================
+
+waypointForm.addEventListener(
+    "submit",
+    event => {
+
+        event.preventDefault();
+
+
+        if (!pendingPoint && !editingWaypointId)
+            return;
+
+        let plannedAltitude;
+        try {
+            plannedAltitude = parseWaypointAltitude(waypointAltitude.value, waypointAltitudeReference.value);
+            waypointAltitude.setCustomValidity("");
+            waypointAltitudeError.textContent = "";
+        } catch (error) {
+            waypointAltitude.setCustomValidity(error.message);
+            waypointAltitudeError.textContent = error.message;
+            waypointAltitude.reportValidity();
+            return;
+        }
+
+        if (editingWaypointId) {
+            const waypoint = waypoints.find(wp => wp.id === editingWaypointId);
+            if (!waypoint) {
+                waypointAltitudeError.textContent = "Ce waypoint n'existe plus.";
+                return;
+            }
+            waypoint.name = waypointName.value.trim();
+            updateWaypointAltitude(waypoint, plannedAltitude.altitude, plannedAltitude.altitudeReference);
+            editingWaypointId = null;
+            dialog.close();
+            calculateNavigation();
+            drawOverlay();
+            updateWaypointList();
+            status.textContent = "Waypoint modifié";
+            return;
+        }
+
+
+        const waypoint = {
+
+            id:
+                crypto.randomUUID(),
+
+            name:
+                waypointName
+                    .value
+                    .trim(),
+
+            altitude: plannedAltitude.altitude,
+
+            altitudeReference: plannedAltitude.altitudeReference,
+
+            x:
+                pendingPoint.x,
+
+            y:
+                pendingPoint.y,
+
+            legDistance:
+                null,
+
+            cumulativeDistance:
+                null,
+
+            time:
+                "--:--"
+        };
+
+        if (!insertWaypoint(waypoints, waypoint, waypointInsertion.value, reverseRoute.checked)) {
+            populateWaypointInsertion();
+            waypointInsertionError.textContent =
+                "Le waypoint cible n'existe plus. Choisis une nouvelle position d'insertion.";
+            return;
+        }
+
+
+        pendingPoint =
+            null;
+
+        addWaypointMode =
+            false;
+
+
+        canvas.style.cursor =
+            "default";
+
+
+        dialog.close();
+
+
+        calculateNavigation();
+
+        drawOverlay();
+
+        updateWaypointList();
+
+
+        status.textContent =
+            nmPerPdfUnit
+                ? "Waypoint ajouté"
+                : "Waypoint ajouté — calibration nécessaire";
+    }
+);
+
+
+// ==================================================
+// CANCEL WAYPOINT
+// ==================================================
+
+document
+    .getElementById("cancelWaypoint")
+    .addEventListener(
+        "click",
+        () => {
+
+            pendingPoint =
+                null;
+
+            editingWaypointId =
+                null;
+
+            addWaypointMode =
+                false;
+
+
+            canvas.style.cursor =
+                "default";
+
+
+            dialog.close();
+
+
+            status.textContent =
+                nmPerPdfUnit
+                    ? "Carte prête — calibrée"
+                    : "Carte prête — calibration nécessaire";
+        }
+    );
+
+
+// ==================================================
+// NAVIGATION CALCULATION
+// ==================================================
+
+function displayedDistance(distanceNM) {
+    return distanceFromNM(distanceNM, distanceUnit.value);
+}
+
+function syncSpeedControls() {
+    const displayedSpeed = speedFromKt(canonicalSpeedKt, speedUnit.value);
+    aircraftSpeed.value = formatEditableNumber(displayedSpeed);
+    speedUnitLabel.textContent = speedUnit.value;
+    baseFactorUnit.textContent = speedUnit.value === "kt" ? "min/NM" : "min/km";
+    const factor = baseFactorFromSpeed(displayedSpeed);
+    baseFactor.value = factor === null ? "" : factor.toFixed(3);
+    baseFactor.setCustomValidity("");
+    baseFactorError.textContent = "";
+    windSpeed.value = formatEditableNumber(speedFromKt(canonicalWindSpeedKt, speedUnit.value));
+    windSpeedUnitLabel.textContent = speedUnit.value;
+}
+
+function setCanonicalSpeedKt(speedKt) {
+    canonicalSpeedKt = Number.isFinite(speedKt) && speedKt > 0 ? speedKt : null;
+    syncSpeedControls();
+}
+
+function updateWindIndicator() {
+    const indicator = document.getElementById("windIndicator");
+    const arrow = document.getElementById("windIndicatorArrow");
+    const rotation = document.getElementById("windIndicatorRotation");
+    const text = document.getElementById("windIndicatorText");
+    renderWindIndicator(indicator, arrow, rotation, text,
+        formatWindIndicator(windDirection.value, canonicalWindSpeedKt, speedUnit.value));
+}
+
+function renderWindIndicator(indicator, arrow, rotation, text, display) {
+    text.textContent = display.text;
+    indicator.setAttribute("aria-label", display.label);
+    arrow.setAttribute("visibility", display.toward === null ? "hidden" : "visible");
+    // North-pointing SVG, clockwise rotation: meteorological FROM + 180 = TO.
+    if (display.toward !== null)
+        rotation.setAttribute("transform", `rotate(${display.toward} 12 12)`);
+}
+
+function calculateNavigation() {
+
+    updateWindIndicator();
+
+    const routeWaypoints = effectiveRouteOrder(waypoints, reverseRoute.checked);
+    returnWaypoints = reverseRoute.checked ? routeWaypoints : [];
+    updateWaypointGeography(routeWaypoints, geographicTransform);
+
+    const speed = canonicalSpeedKt;
+    const windDirectionDeg = Number(windDirection.value);
+    const declinationDeg = Number(magneticDeclination.value);
+    const validWindDirection = Number.isFinite(windDirectionDeg) && windDirectionDeg >= 0 && windDirectionDeg < 360;
+    const validWindSpeed = Number.isFinite(canonicalWindSpeedKt) && canonicalWindSpeedKt >= 0;
+    const validDeclination = Number.isFinite(declinationDeg) && declinationDeg >= -180 && declinationDeg <= 180;
+    const navigationConditionsValid = validWindDirection && validWindSpeed && validDeclination;
+    const windMessage = !validWindDirection ? "Direction du vent : valeur de 0 à moins de 360°T requise." :
+        !validWindSpeed ? "Vitesse du vent : nombre fini positif ou nul requis." : "";
+    const declinationMessage = validDeclination ? "" : "DM : valeur finie de -180° à +180° requise.";
+    windError.textContent = windMessage;
+    magneticDeclinationError.textContent = declinationMessage;
+    windDirection.setCustomValidity(validWindDirection ? "" : windMessage);
+    windSpeed.setCustomValidity(validWindSpeed ? "" : windMessage);
+    magneticDeclination.setCustomValidity(declinationMessage);
+
+
+    let cumulativeDistance =
+        0;
+
+
+    routeWaypoints.forEach(
+        (wp, index) => {
+
+            if (index === 0) {
+
+                wp.legDistance =
+                    0;
+
+                wp.cumulativeDistance =
+                    0;
+
+                wp.time =
+                    "+00:00";
+
+
+                return;
+            }
+
+
+            if (!nmPerPdfUnit) {
+
+                wp.legDistance =
+                    null;
+
+                wp.cumulativeDistance =
+                    null;
+
+                wp.time =
+                    "--:--";
+
+
+                return;
+            }
+
+
+            const previous =
+                routeWaypoints[
+                    index - 1
+                ];
+
+
+            const dx =
+                wp.x -
+                previous.x;
+
+
+            const dy =
+                wp.y -
+                previous.y;
+
+
+            const pdfDistance =
+                Math.hypot(
+                    dx,
+                    dy
+                );
+
+
+            const distanceNM =
+                pdfDistance *
+                nmPerPdfUnit;
+
+
+            cumulativeDistance +=
+                distanceNM;
+
+
+            wp.legDistance =
+                distanceNM;
+
+
+            wp.cumulativeDistance =
+                cumulativeDistance;
+
+
+        }
+    );
+
+    const totalTimeHours = applyWindNavigation(routeWaypoints, {
+        tasKt: speed,
+        windDirectionTrueDeg: navigationConditionsValid ? windDirectionDeg : NaN,
+        windSpeedKt: navigationConditionsValid ? canonicalWindSpeedKt : NaN,
+        magneticDeclinationDeg: navigationConditionsValid ? declinationDeg : NaN
+    });
+    routeWaypoints.forEach((wp, index) => {
+        wp.time = index === 0 ? "+00:00" : Number.isFinite(wp.cumulativeTimeHours)
+            ? formatFlightTime(wp.cumulativeTimeHours * 3600) : "--:--";
+    });
+
+
+    if (
+        nmPerPdfUnit &&
+        waypoints.length > 0
+    ) {
+
+        totalDistanceElement.textContent =
+            `${displayedDistance(cumulativeDistance).toFixed(1)} ${distanceUnit.value}`;
+
+
+        if (Number.isFinite(totalTimeHours)) {
+            totalTimeElement.textContent = formatFlightTime(totalTimeHours * 3600).replace("+", "");
+
+        }
+
+        else {
+
+            totalTimeElement.textContent =
+                "--:--";
+        }
+    }
+
+    else {
+
+        totalDistanceElement.textContent =
+            `-- ${distanceUnit.value}`;
+
+
+        totalTimeElement.textContent =
+            "--:--";
+    }
+
+    const consumptionLph = Number(fuelConsumption.value);
+    refreshTimerMarkers();
+    const fuelError = isValidFuelConsumption(consumptionLph)
+        ? "" : "Saisis une consommation finie strictement supérieure à 0 L/h.";
+    fuelConsumption.setCustomValidity(fuelError);
+    fuelConsumptionError.textContent = fuelError;
+    totalFuelElement.textContent = formatFuelLiters(
+        updateFuelConsumptionFromTimes(routeWaypoints, consumptionLph)
+    );
+
+    if (typeof document === "undefined" || typeof calculateFuelPlan !== "function" ||
+        !document.getElementById("includeReturnFuel")) return;
+
+    const calculateFuelDirectionTime = reverse => {
+        if (!nmPerPdfUnit || !waypoints.length) return null;
+        const points = effectiveRouteOrder(waypoints, reverse).map(wp => ({ ...wp }));
+        updateWaypointGeography(points, geographicTransform);
+        let distance = 0;
+        points.forEach((wp, index) => {
+            if (index === 0) {
+                wp.legDistance = 0;
+                wp.cumulativeDistance = 0;
+                return;
+            }
+            const previous = points[index - 1];
+            wp.legDistance = Math.hypot(wp.x - previous.x, wp.y - previous.y) * nmPerPdfUnit;
+            distance += wp.legDistance;
+            wp.cumulativeDistance = distance;
+        });
+        return applyWindNavigation(points, {
+            tasKt: speed,
+            windDirectionTrueDeg: navigationConditionsValid ? windDirectionDeg : NaN,
+            windSpeedKt: navigationConditionsValid ? canonicalWindSpeedKt : NaN,
+            magneticDeclinationDeg: navigationConditionsValid ? declinationDeg : NaN
+        });
+    };
+    const includeReturn = document.getElementById("includeReturnFuel").checked;
+    const optionalNumber = input => String(input.value).trim() === "" ? NaN : Number(input.value);
+    const outboundTimeHours = calculateFuelDirectionTime(false);
+    const returnTimeHours = includeReturn ? calculateFuelDirectionTime(true) : null;
+    const fuelPlan = calculateFuelPlan({ outboundTimeHours, returnTimeHours,
+        fuelConsumptionLph: consumptionLph,
+        fuelReserveL: optionalNumber(document.getElementById("fuelReserveL")),
+        taxiFuelReserveL: optionalNumber(document.getElementById("taxiFuelReserveL")),
+        includeReturnFuel: includeReturn });
+    const display = document.getElementById("fuelPlanDisplay");
+    display.hidden = !fuelPlan;
+    display.textContent = fuelPlan ? `Devis carburant : ${formatFuelPlan(fuelPlan)}` : "";
+    const availableWeightKg = calculateAvailablePassengerWeightKg({
+        aircraftSelected: Boolean(document.getElementById("savedAircraft").value),
+        maxTakeoffWeightKg: optionalNumber(document.getElementById("maxTakeoffWeightKg")),
+        emptyWeightKg: optionalNumber(document.getElementById("emptyWeightKg")),
+        fuelPlan
+    });
+    const passengerDisplay = document.getElementById("passengerWeightDisplay");
+    passengerDisplay.hidden = availableWeightKg === null;
+    passengerDisplay.textContent = availableWeightKg === null ? "" :
+        `Poids disponible passagers : ${formatAvailablePassengerWeightKg(availableWeightKg)}`;
+    passengerDisplay.className = availableWeightKg !== null && availableWeightKg < 0 ? "danger" : "";
+}
+
+
+// ==================================================
+// FORMAT TIME
+// ==================================================
+
+function formatFlightTime(
+    totalSeconds
+) {
+
+    totalSeconds =
+        Math.round(
+            totalSeconds
+        );
+
+
+    const hours =
+        Math.floor(
+            totalSeconds /
+            3600
+        );
+
+
+    const minutes =
+        Math.floor(
+            (
+                totalSeconds %
+                3600
+            ) /
+            60
+        );
+
+
+    const seconds =
+        totalSeconds %
+        60;
+
+
+    if (hours === 0) {
+
+        return "+" +
+            String(minutes)
+                .padStart(2, "0") +
+            ":" +
+            String(seconds)
+                .padStart(2, "0");
+    }
+
+
+    return "+" +
+        hours +
+        ":" +
+        String(minutes)
+            .padStart(2, "0") +
+        ":" +
+        String(seconds)
+            .padStart(2, "0");
+}
+
+
+// ==================================================
+// SPEED CHANGE
+// ==================================================
+
+aircraftSpeed.addEventListener(
+    "input",
+    () => {
+
+        const displayedSpeed = Number(aircraftSpeed.value);
+        canonicalSpeedKt = Number.isFinite(displayedSpeed) && displayedSpeed > 0
+            ? speedToKt(displayedSpeed, speedUnit.value) : null;
+        const speedError = canonicalSpeedKt === null
+            ? "Saisis une vitesse finie strictement supÃ©rieure Ã  0." : "";
+        aircraftSpeed.setCustomValidity(speedError);
+        const factor = baseFactorFromSpeed(displayedSpeed);
+        baseFactor.value = factor === null ? "" : factor.toFixed(3);
+        baseFactor.setCustomValidity("");
+        baseFactorError.textContent = "";
+
+        calculateNavigation();
+
+        updateWaypointList();
+    }
+);
+
+baseFactor.addEventListener("input", () => {
+    const displayedSpeed = speedFromBaseFactor(Number(baseFactor.value));
+    const error = displayedSpeed === null
+        ? "Saisis un Fb fini strictement supÃ©rieur Ã  0." : "";
+    baseFactor.setCustomValidity(error);
+    baseFactorError.textContent = error;
+    if (displayedSpeed === null) return;
+    canonicalSpeedKt = speedToKt(displayedSpeed, speedUnit.value);
+    aircraftSpeed.value = formatEditableNumber(displayedSpeed);
+    aircraftSpeed.setCustomValidity("");
+    calculateNavigation();
+    updateWaypointList();
+});
+
+speedUnit.addEventListener("change", () => {
+    syncSpeedControls();
+    calculateNavigation();
+    updateWaypointList();
+});
+
+windDirection.addEventListener("input", () => { calculateNavigation(); updateWaypointList(); });
+windSpeed.addEventListener("input", () => {
+    const displayed = Number(windSpeed.value);
+    canonicalWindSpeedKt = Number.isFinite(displayed) && displayed >= 0
+        ? speedToKt(displayed, speedUnit.value) : null;
+    calculateNavigation(); updateWaypointList();
+});
+magneticDeclination.addEventListener("input", () => { calculateNavigation(); updateWaypointList(); });
+
+distanceUnit.addEventListener("change", () => {
+    calculateNavigation();
+    updateWaypointList();
+});
+
+
+// ==================================================
+// DRAW OVERLAY
+// ==================================================
+
+fuelConsumption.addEventListener("input", () => {
+    calculateNavigation();
+    updateWaypointList();
+});
+
+function drawOverlay() {
+
+    overlay.innerHTML =
+        "";
+
+
+    drawRoute();
+    drawTimerMarkers();
+
+    drawWaypoints();
+
+    drawCalibration();
+}
+
+
+// ==================================================
+// DRAW ROUTE
+// ==================================================
+
+function drawRoute() {
+
+    if (
+        waypoints.length < 2
+    )
+        return;
+
+
+    const points =
+        getEffectiveWaypoints()
+            .map(
+                wp =>
+                    `${wp.x * zoom},${wp.y * zoom}`
+            )
+            .join(" ");
+
+
+    const route =
+        document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "polyline"
+        );
+
+
+    route.setAttribute(
+        "points",
+        points
+    );
+
+
+    route.setAttribute(
+        "fill",
+        "none"
+    );
+
+
+    route.setAttribute(
+        "stroke",
+        "#d00000"
+    );
+
+
+    route.setAttribute(
+        "stroke-width",
+        "3"
+    );
+
+
+    route.setAttribute("data-waypoint-route", "");
+    overlay.appendChild(
+        route
+    );
+}
+
+
+// ==================================================
+// DRAW WAYPOINTS
+// ==================================================
+
+function drawWaypoints() {
+
+    waypoints.forEach(
+        wp => {
+
+            const x =
+                wp.x * zoom;
+
+            const y =
+                wp.y * zoom;
+
+
+            const circle =
+                document.createElementNS(
+                    "http://www.w3.org/2000/svg",
+                    "circle"
+                );
+
+
+            circle.setAttribute(
+                "cx",
+                x
+            );
+
+
+            circle.setAttribute(
+                "cy",
+                y
+            );
+
+
+            circle.setAttribute(
+                "r",
+                7
+            );
+
+
+            circle.setAttribute(
+                "fill",
+                "#ff0000"
+            );
+
+
+            circle.setAttribute(
+                "stroke",
+                "white"
+            );
+
+
+            circle.setAttribute(
+                "stroke-width",
+                "2"
+            );
+
+
+            circle.setAttribute("data-waypoint-id", wp.id);
+            overlay.appendChild(
+                circle
+            );
+
+
+            const text =
+                document.createElementNS(
+                    "http://www.w3.org/2000/svg",
+                    "text"
+                );
+
+
+            text.setAttribute(
+                "x",
+                x + 10
+            );
+
+
+            text.setAttribute(
+                "y",
+                y - 10
+            );
+
+
+            text.setAttribute(
+                "font-size",
+                "16"
+            );
+
+
+            text.setAttribute(
+                "font-weight",
+                "bold"
+            );
+
+
+            text.setAttribute(
+                "fill",
+                "#d00000"
+            );
+
+
+            text.setAttribute(
+                "paint-order",
+                "stroke"
+            );
+
+
+            text.setAttribute(
+                "stroke",
+                "white"
+            );
+
+
+            text.setAttribute(
+                "stroke-width",
+                "3"
+            );
+
+
+            text.textContent =
+                `${wp.name} — ${formatWaypointAltitude(wp.altitude, wp.altitudeReference)}`;
+
+            text.setAttribute("data-waypoint-id", wp.id);
+
+
+            overlay.appendChild(
+                text
+            );
+        }
+    );
+}
+
+
+// ==================================================
+// DRAW CALIBRATION
+// ==================================================
+
+function drawCalibration() {
+    const displayedPoints = calibrationMode
+        ? [...calibrationDraft, ...(pendingCalibrationPoint ? [pendingCalibrationPoint] : [])]
+        : calibrationPoints;
+
+    displayedPoints.forEach(
+        point => {
+
+            const x =
+                point.x * zoom;
+
+            const y =
+                point.y * zoom;
+
+
+            const circle =
+                document.createElementNS(
+                    "http://www.w3.org/2000/svg",
+                    "circle"
+                );
+
+
+            circle.setAttribute(
+                "cx",
+                x
+            );
+
+
+            circle.setAttribute(
+                "cy",
+                y
+            );
+
+
+            circle.setAttribute(
+                "r",
+                7
+            );
+
+
+            circle.setAttribute(
+                "fill",
+                "#0066ff"
+            );
+
+
+            circle.setAttribute(
+                "stroke",
+                "white"
+            );
+
+
+            circle.setAttribute(
+                "stroke-width",
+                "2"
+            );
+
+
+            overlay.appendChild(
+                circle
+            );
+
+
+            const text =
+                document.createElementNS(
+                    "http://www.w3.org/2000/svg",
+                    "text"
+                );
+
+
+            text.setAttribute(
+                "x",
+                x + 10
+            );
+
+
+            text.setAttribute(
+                "y",
+                y - 10
+            );
+
+
+            text.setAttribute(
+                "font-size",
+                "18"
+            );
+
+
+            text.setAttribute(
+                "font-weight",
+                "bold"
+            );
+
+
+            text.setAttribute(
+                "fill",
+                "#0066ff"
+            );
+
+
+            text.setAttribute(
+                "paint-order",
+                "stroke"
+            );
+
+
+            text.setAttribute(
+                "stroke",
+                "white"
+            );
+
+
+            text.setAttribute(
+                "stroke-width",
+                "3"
+            );
+
+
+            text.textContent =
+                point.name;
+
+
+            overlay.appendChild(
+                text
+            );
+        }
+    );
+
+
+    if (
+        displayedPoints.length > 1
+    ) {
+
+        const points =
+            displayedPoints
+                .map(
+                    point =>
+                        `${point.x * zoom},${point.y * zoom}`
+                )
+                .join(" ");
+
+
+        const shape =
+            document.createElementNS(
+                "http://www.w3.org/2000/svg",
+
+                displayedPoints.length === 4
+                    ? "polygon"
+                    : "polyline"
+            );
+
+
+        shape.setAttribute(
+            "points",
+            points
+        );
+
+
+        shape.setAttribute(
+            "fill",
+            "none"
+        );
+
+
+        shape.setAttribute(
+            "stroke",
+            "#0066ff"
+        );
+
+
+        shape.setAttribute(
+            "stroke-width",
+            "2"
+        );
+
+
+        shape.setAttribute(
+            "stroke-dasharray",
+            "6 4"
+        );
+
+
+        overlay.insertBefore(
+            shape,
+            overlay.firstChild
+        );
+    }
+}
+
+
+// ==================================================
+// WAYPOINT SIDEBAR
+// ==================================================
+
+function updateWaypointList() {
+
+    waypointList.innerHTML =
+        "";
+
+
+    getEffectiveWaypoints().forEach(
+        (wp, index) => {
+
+            const item =
+                document.createElement(
+                    "div"
+                );
+
+
+            item.className =
+                "waypointItem";
+
+
+            let legText;
+
+
+            if (index === 0) {
+
+                legText =
+                    "Départ";
+
+            }
+
+            else if (
+                wp.legDistance === null
+            ) {
+
+                legText =
+                    `-- ${distanceUnit.value}`;
+
+            }
+
+            else {
+
+                legText =
+                    `${displayedDistance(wp.legDistance).toFixed(1)} ${distanceUnit.value}`;
+            }
+
+
+            let cumulativeText;
+
+
+            if (index === 0) {
+
+                cumulativeText =
+                    `0.0 ${distanceUnit.value}`;
+
+            }
+
+            else if (
+                wp.cumulativeDistance === null
+            ) {
+
+                cumulativeText =
+                    `-- ${distanceUnit.value}`;
+
+            }
+
+            else {
+
+                cumulativeText =
+                    `${displayedDistance(wp.cumulativeDistance).toFixed(1)} ${distanceUnit.value}`;
+            }
+
+
+            item.innerHTML = `
+
+                <div class="waypointTitle">
+                    ${index + 1}. <span class="waypointNameText"></span>
+                </div>
+
+                <div class="waypointAltitude">
+                    Altitude :
+                    ${formatWaypointAltitude(wp.altitude, wp.altitudeReference)}
+                </div>
+
+                <div class="waypointDistance">
+                    Branche :
+                    ${legText}
+                </div>
+
+                <div class="waypointDistance">
+                    Cumul :
+                    ${cumulativeText}
+                </div>
+
+                <div class="waypointCoordinates">
+                    ${formatCoordinate(wp.latitude, "latitude")}<br>
+                    ${formatCoordinate(wp.longitude, "longitude")}
+                    ${wp.geographicExtrapolated ? "<br>Hors zone de contrôle — extrapolation" : ""}
+                </div>
+                <div class="waypointTrack">
+                    RV : ${formatTrueBearing(wp.trueTrack)}<br>
+                    CV : ${formatTrueBearing(wp.trueHeading)}<br>
+                    CM : ${Number.isFinite(wp.magneticHeading)
+                        ? `${String(Math.round(wp.magneticHeading) % 360).padStart(3, "0")}°M` : "—"}<br>
+                    VS : ${Number.isFinite(wp.groundSpeedKt)
+                        ? `${Math.round(speedFromKt(wp.groundSpeedKt, speedUnit.value))} ${speedUnit.value}` : "—"}
+                </div>
+
+                <div class="waypointTiming">
+                    Passage :
+                    ${wp.time}
+                </div>
+
+                <div class="waypointFuel">
+                    Carburant : ${formatFuelLiters(wp.cumulativeFuelLiters)}
+                </div>
+
+                <div class="waypointActions">
+                    <button class="editWaypoint" data-id="${wp.id}">Modifier</button>
+                    <button class="deleteWaypoint" data-id="${wp.id}">Supprimer</button>
+                </div>
+            `;
+
+
+            item.querySelector(".waypointNameText").textContent = wp.name;
+
+            waypointList.appendChild(
+                item
+            );
+        }
+    );
+
+
+    document
+        .querySelectorAll(".editWaypoint")
+        .forEach(button => button.addEventListener("click", () => {
+            const waypoint = waypoints.find(wp => wp.id === button.dataset.id);
+            if (waypoint) openWaypointEditor(waypoint);
+        }));
+
+    document
+        .querySelectorAll(
+            ".deleteWaypoint"
+        )
+        .forEach(
+            button => {
+
+                button.addEventListener(
+                    "click",
+                    () => {
+
+                        const id =
+                            button.dataset.id;
+
+
+                        waypoints =
+                            waypoints.filter(
+                                wp =>
+                                    wp.id !== id
+                            );
+
+
+                        calculateNavigation();
+
+                        updateWaypointList();
+
+                        drawOverlay();
+
+
+                        status.textContent =
+                            "Waypoint supprimé";
+                    }
+                );
+            }
+        );
+}
+
+// ==================================================
+// ROUTE STORAGE
+// ==================================================
+
+let routeTimer = { timerIntervalMinutes: 0, timerStartWaypointId: null };
+const reverseRoute = document.getElementById("reverseRoute");
+const includeReturnFuel = document.getElementById("includeReturnFuel");
+let returnWaypoints = [];
+function getEffectiveWaypoints() {
+    return reverseRoute.checked ? returnWaypoints : waypoints;
+}
+reverseRoute.addEventListener("change", () => {
+    // The checkbox already contains the new direction when change fires.
+    const previousRoute = effectiveRouteOrder(waypoints, !reverseRoute.checked);
+    if (previousRoute.length && routeTimer.timerStartWaypointId === previousRoute[0].id) {
+        const nextRoute = effectiveRouteOrder(waypoints, reverseRoute.checked);
+        routeTimer.timerStartWaypointId = nextRoute[0].id;
+    }
+    calculateNavigation();
+    updateWaypointList();
+});
+includeReturnFuel.addEventListener("change", calculateNavigation);
+let timerMarkers = [];
+const timerInterval = document.getElementById("timerInterval");
+const timerStart = document.getElementById("timerStart");
+function refreshTimerMarkers() {
+    const routeWaypoints = getEffectiveWaypoints();
+    routeTimer = timerConfiguration(routeWaypoints, routeTimer);
+    timerInterval.value = String(routeTimer.timerIntervalMinutes);
+    timerStart.replaceChildren(...routeWaypoints.map((wp, index) =>
+        new Option(`${index + 1}. ${wp.name}`, wp.id)));
+    timerStart.disabled = !waypoints.length;
+    timerStart.value = routeTimer.timerStartWaypointId ?? "";
+    timerMarkers = routeTimer.timerIntervalMinutes ? routeTimeMarkers(routeWaypoints, routeTimer) : [];
+    drawOverlay();
+}
+for (const control of [timerInterval, timerStart]) {
+    control.addEventListener("change", () => {
+        routeTimer = { timerIntervalMinutes: Number(timerInterval.value),
+            timerStartWaypointId: timerStart.value };
+        refreshTimerMarkers();
+    });
+}
+function drawTimerMarkers() {
+    for (const [index, marker] of timerMarkers.entries()) {
+        const emphasized = (index + 1) % 5 === 0;
+        const geometry = timerTickGeometry(marker, getEffectiveWaypoints(), zoom, emphasized);
+        if (!geometry) continue;
+        const tick = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        tick.setAttribute("class", emphasized ? "routeTimerTick routeTimerMajorTick" : "routeTimerTick");
+        for (const key of ["x1", "y1", "x2", "y2"]) tick.setAttribute(key, geometry[key]);
+        overlay.appendChild(tick);
+        if (!emphasized) continue;
+        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        label.setAttribute("class", "routeTimerLabel");
+        label.setAttribute("x", geometry.labelX);
+        label.setAttribute("y", geometry.labelY);
+        label.setAttribute("text-anchor", geometry.labelAnchor);
+        label.textContent = `t=${marker.elapsedMinutes}`;
+        overlay.appendChild(label);
+    }
+}
+
+const LEGACY_ROUTE_STORAGE_KEY = "mynavai.routes.v1";
+const routeName = document.getElementById("routeName");
+const savedRoutes = document.getElementById("savedRoutes");
+const saveRouteButton = document.getElementById("saveRoute");
+const loadRouteButton = document.getElementById("loadRoute");
+const deleteRouteButton = document.getElementById("deleteRoute");
+const importBrowserRoutes = document.getElementById("importBrowserRoutes");
+const importRouteFile = document.getElementById("importRouteFile");
+const routeStorageStatus = document.getElementById("routeStorageStatus");
+const migrationStatus = document.getElementById("migrationStatus");
+let routeBusy = false;
+
+async function routeRequest(url, options = {}) {
+    const response = await fetch(url, { cache: "no-store", ...options });
+    const responseText = await response.text();
+    const contentType = response.headers.get("content-type") || "absent";
+    const request = `${options.method || "GET"} ${response.url || url} — HTTP ${response.status}`;
+    const responseError = (message, apiResponse = false) => Object.assign(
+        new Error(`${request} (${contentType}) : ${message}. Réponse : ${responseText.slice(0, 1000) || "(vide)"}${responseText.length > 1000 ? "…" : ""}`),
+        { status: response.status, contentType, responseText, apiResponse }
+    );
+    const mediaType = contentType.split(";")[0].trim().toLowerCase();
+    if (mediaType !== "application/json" && !/^application\/[\w.+-]+\+json$/.test(mediaType)) {
+        throw responseError("Réponse non JSON. Vérifie l'adresse et relance Start-MyNavAI.bat après avoir fermé l'ancien serveur");
+    }
+    let data;
+    try {
+        data = JSON.parse(responseText);
+    } catch {
+        throw responseError("JSON invalide reçu du serveur");
+    }
+    if (!response.ok) {
+        throw responseError(data?.error || "Erreur du serveur de routes", true);
+    }
+    return data;
+}
+
+async function updateSavedRouteList(selectedFilename = savedRoutes.value) {
+    const data = await routeRequest("/api/routes");
+    savedRoutes.replaceChildren(new Option("-- Choisir une route --", ""));
+    for (const route of data.routes) {
+        savedRoutes.add(new Option(route.name, route.filename, false, route.filename === selectedFilename));
+    }
+    routeStorageStatus.textContent = data.warnings.join(" ");
+}
+
+async function routeAction(action) {
+    if (routeBusy || aircraftBusy) return;
+    routeBusy = true;
+    const controls = [routeName, savedRoutes, saveRouteButton, loadRouteButton,
+        deleteRouteButton, importBrowserRoutes, importRouteFile, includeReturnFuel];
+    controls.forEach(control => { control.disabled = true; });
+    try {
+        await action();
+    } catch (error) {
+        console.error(error);
+        routeStorageStatus.textContent = error.message;
+        status.textContent = "Erreur de route — voir le panneau Route";
+    } finally {
+        routeBusy = false;
+        controls.forEach(control => { control.disabled = false; });
+    }
+}
+
+async function persistRoute(route) {
+    const send = overwrite => routeRequest("/api/routes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ route, overwrite })
+    });
+    try {
+        return await send(false);
+    } catch (error) {
+        if (error.status !== 409 || !error.apiResponse) throw error;
+        if (!window.confirm(error.message + "\nRoute : " + route.name)) return null;
+        return send(true);
+    }
+}
+
+saveRouteButton.addEventListener("click", () => routeAction(async () => {
+    const name = routeName.value.trim();
+    if (!name) throw new Error("Donne un nom à la route");
+    if (!waypoints.length) throw new Error("Aucun waypoint à sauvegarder");
+    const consumptionLph = Number(fuelConsumption.value);
+    if (!isValidFuelConsumption(consumptionLph)) throw new Error("Consommation (L/h) : nombre fini strictement positif requis");
+    const result = await persistRoute({
+        format: "mynavai-route",
+        version: 1,
+        name,
+        map: "marseille-2026.pdf",
+        page: MAP_PAGE,
+        speedKt: canonicalSpeedKt,
+        fuelConsumptionLph: consumptionLph,
+        selectedAircraftId: selectedAircraftFilename || null,
+        speedUnit: speedUnit.value,
+        distanceUnit: distanceUnit.value,
+        windDirectionTrueDeg: Number(windDirection.value),
+        windSpeedKt: canonicalWindSpeedKt,
+        magneticDeclinationDeg: Number(magneticDeclination.value),
+        ...routeTimer,
+        reverseRoute: reverseRoute.checked,
+        includeReturnFuel: includeReturnFuel.checked,
+        waypoints: waypoints.map(wp => ({
+            id: wp.id, name: wp.name, altitude: wp.altitude ?? null,
+            altitudeReference: wp.altitudeReference ?? null, x: wp.x, y: wp.y
+        }))
+    });
+    if (!result) return;
+    await updateSavedRouteList(result.filename);
+    status.textContent = 'Route "' + result.name + '" sauvegardée';
+}));
+
+loadRouteButton.addEventListener("click", () => routeAction(async () => {
+    if (!savedRoutes.value) throw new Error("Choisis une route");
+    const route = await routeRequest("/api/routes/" + encodeURIComponent(savedRoutes.value));
+    // Resolve asynchronous dependencies before replacing any active route state.
+    let profile = null;
+    let aircraftWarning = "";
+    if (route.selectedAircraftId) {
+        try {
+            profile = await routeRequest("/api/aircraft/" + encodeURIComponent(route.selectedAircraftId));
+        } catch (error) {
+            if (error.status !== 404 || !error.apiResponse) throw error;
+            aircraftWarning = "Avion enregistré introuvable ; sélection actuelle conservée.";
+        }
+    }
+    waypoints = route.waypoints.map(wp => ({
+        id: wp.id ?? crypto.randomUUID(),
+        name: wp.name,
+        altitude: wp.altitude ?? wp.altitudeFt ?? null,
+        altitudeReference: wp.altitudeReference ?? null,
+        x: wp.x,
+        y: wp.y,
+        legDistance: null,
+        cumulativeDistance: null,
+        time: "--:--"
+    }));
+    if (route.selectedAircraftId === null) clearAircraftSelection();
+    if (profile) applyAircraftProfile(route.selectedAircraftId, profile);
+    if (!selectedAircraftFilename) {
+        canonicalSpeedKt = route.speedKt;
+        fuelConsumption.value = route.fuelConsumptionLph ?? "";
+    }
+    if (route.speedUnit !== undefined) speedUnit.value = route.speedUnit;
+    if (route.distanceUnit !== undefined) distanceUnit.value = route.distanceUnit;
+    reverseRoute.checked = route.reverseRoute ?? false;
+    includeReturnFuel.checked = route.includeReturnFuel ?? false;
+    routeTimer = timerConfiguration(effectiveRouteOrder(waypoints, reverseRoute.checked), route);
+    windDirection.value = route.windDirectionTrueDeg ?? 0;
+    canonicalWindSpeedKt = route.windSpeedKt ?? 0;
+    magneticDeclination.value = route.magneticDeclinationDeg ?? 0;
+    syncSpeedControls();
+    routeName.value = route.name;
+    calculateNavigation();
+    updateWaypointList();
+    drawOverlay();
+    await centerRouteViewport({ waitForMap: true });
+    routeStorageStatus.textContent = aircraftWarning;
+    status.textContent = 'Route "' + route.name + '" chargée';
+}));
+
+deleteRouteButton.addEventListener("click", () => routeAction(async () => {
+    const filename = savedRoutes.value;
+    if (!filename) throw new Error("Choisis une route à supprimer");
+    const name = savedRoutes.selectedOptions[0].textContent;
+    if (!window.confirm('Supprimer la route "' + name + '" ?')) return;
+    await routeRequest("/api/routes/" + encodeURIComponent(filename), { method: "DELETE" });
+    if (routeName.value.trim() === name) routeName.value = "";
+    await updateSavedRouteList("");
+    status.textContent = 'Route "' + name + '" supprimée';
+}));
+
+savedRoutes.addEventListener("change", () => {
+    if (savedRoutes.value) routeName.value = savedRoutes.selectedOptions[0].textContent;
+});
+
+// Temporary migration only: never write to or remove legacy browser storage.
+async function importRoutes(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("Fichier d'import invalide");
+    }
+    const entries = data.format === "mynavai-route"
+        ? [[data.name, data]]
+        : Object.entries(data);
+    if (entries.length > 2000) throw new Error("Trop de routes dans cet import");
+    let imported = 0, skipped = 0;
+    const errors = [];
+    for (const [name, legacy] of entries) {
+        try {
+            const route = legacy?.format ? legacy : {
+                format: "mynavai-route",
+                version: 1,
+                name,
+                map: legacy?.map,
+                page: legacy?.page,
+                speedKt: legacy?.speed,
+                ...(legacy?.fuelConsumptionLph !== undefined ? { fuelConsumptionLph: legacy.fuelConsumptionLph } : {}),
+                windDirectionTrueDeg: legacy?.windDirectionTrueDeg ?? 0,
+                windSpeedKt: legacy?.windSpeedKt ?? 0,
+                magneticDeclinationDeg: legacy?.magneticDeclinationDeg ?? 0,
+                waypoints: Array.isArray(legacy?.waypoints) ? legacy.waypoints.map(wp => ({
+                    name: wp?.name, altitude: wp?.altitude ?? wp?.altitudeFt ?? null,
+                    altitudeReference: wp?.altitudeReference ?? null, x: wp?.x, y: wp?.y
+                })) : null
+            };
+            const result = await persistRoute(route);
+            if (result) imported++;
+            else skipped++;
+        } catch (error) {
+            errors.push(name + " : " + error.message);
+        }
+    }
+    migrationStatus.textContent = imported + " importée(s), " + skipped + " ignorée(s), " +
+        errors.length + " en erreur. Les données d'origine sont conservées. " + errors.join(" ; ");
+    await updateSavedRouteList();
+}
+
+importBrowserRoutes.addEventListener("click", () => routeAction(async () => {
+    const raw = localStorage.getItem(LEGACY_ROUTE_STORAGE_KEY);
+    if (!raw) {
+        migrationStatus.textContent = "Aucune ancienne route sur cette adresse. Pour une autre adresse ou un autre port, exporte puis importe le JSON (voir CODEX.md).";
+        return;
+    }
+    await importRoutes(JSON.parse(raw));
+}));
+
+importRouteFile.addEventListener("change", () => routeAction(async () => {
+    const file = importRouteFile.files[0];
+    try {
+        if (!file) return;
+        if (file.size > 1024 * 1024) throw new Error("Fichier d'import trop volumineux (maximum 1 Mio)");
+        await importRoutes(JSON.parse(await file.text()));
+    } finally {
+        importRouteFile.value = "";
+    }
+}));
+
+// Aircraft profiles are independent of route snapshots; reuse the route API diagnostics.
+const savedAircraft = document.getElementById("savedAircraft");
+const aircraftName = document.getElementById("aircraftName");
+const aircraftRegistration = document.getElementById("aircraftRegistration");
+const emptyWeightKg = document.getElementById("emptyWeightKg");
+const fuelReserveL = document.getElementById("fuelReserveL");
+const taxiFuelReserveL = document.getElementById("taxiFuelReserveL");
+const maxTakeoffWeightKg = document.getElementById("maxTakeoffWeightKg");
+const aircraftStorageStatus = document.getElementById("aircraftStorageStatus");
+let selectedAircraftFilename = "";
+let aircraftBusy = false;
+for (const control of [emptyWeightKg, fuelReserveL, taxiFuelReserveL, maxTakeoffWeightKg])
+    control.addEventListener("input", calculateNavigation);
+
+function clearAircraftSelection() {
+    selectedAircraftFilename = "";
+    savedAircraft.value = "";
+    aircraftName.value = "";
+    aircraftRegistration.value = "";
+    emptyWeightKg.value = "";
+    fuelReserveL.value = "";
+    taxiFuelReserveL.value = "";
+    maxTakeoffWeightKg.value = "";
+    aircraftStorageStatus.textContent = "Réglages de navigation indépendants d'un avion enregistré.";
+}
+
+async function refreshAircraftList() {
+    const data = await routeRequest("/api/aircraft");
+    savedAircraft.replaceChildren(new Option("Aucun avion sélectionné", ""));
+    for (const item of data.aircraft) {
+        const label = item.name + (item.registration ? ` (${item.registration})` : "");
+        savedAircraft.add(new Option(label, item.filename));
+    }
+    savedAircraft.value = selectedAircraftFilename;
+    aircraftStorageStatus.textContent = data.warnings.join(" ");
+}
+
+async function aircraftAction(action) {
+    if (aircraftBusy || routeBusy) { savedAircraft.value = selectedAircraftFilename; return; }
+    aircraftBusy = true;
+    const controls = [savedAircraft, aircraftName, aircraftRegistration, aircraftSpeed, fuelConsumption,
+        emptyWeightKg, fuelReserveL, taxiFuelReserveL, maxTakeoffWeightKg,
+        windDirection, windSpeed, magneticDeclination,
+        distanceUnit, speedUnit, baseFactor,
+        ...["newAircraft", "saveAircraft", "deleteAircraft", "loadRoute", "saveRoute"].map(id => document.getElementById(id))];
+    controls.forEach(control => { control.disabled = true; });
+    aircraftStorageStatus.className = "";
+    try { await action(); }
+    catch (error) {
+        savedAircraft.value = selectedAircraftFilename;
+        aircraftStorageStatus.textContent = error.message;
+        aircraftStorageStatus.className = "error";
+    } finally {
+        aircraftBusy = false;
+        controls.forEach(control => { control.disabled = false; });
+    }
+}
+
+savedAircraft.addEventListener("change", () => aircraftAction(async () => {
+    const filename = savedAircraft.value;
+    if (!filename) { clearAircraftSelection(); return; }
+    const profile = await routeRequest("/api/aircraft/" + encodeURIComponent(filename));
+    applyAircraftProfile(filename, profile);
+    syncSpeedControls();
+    calculateNavigation();
+    updateWaypointList();
+    aircraftStorageStatus.textContent = "Avion chargé. Modifications enregistrées uniquement avec Enregistrer.";
+}));
+
+// Selection and canonical performance only: callers synchronize units and recalculate.
+function applyAircraftProfile(filename, profile) {
+    selectedAircraftFilename = filename;
+    if (!Array.from(savedAircraft.options).some(option => option.value === filename))
+        savedAircraft.add(new Option(profile.name, filename));
+    savedAircraft.value = filename;
+    aircraftName.value = profile.name;
+    aircraftRegistration.value = profile.registration;
+    canonicalSpeedKt = profile.speedKt;
+    fuelConsumption.value = profile.fuelConsumptionLph;
+    emptyWeightKg.value = profile.emptyWeightKg ?? "";
+    fuelReserveL.value = profile.fuelReserveL ?? "";
+    taxiFuelReserveL.value = profile.taxiFuelReserveL ?? "";
+    maxTakeoffWeightKg.value = profile.maxTakeoffWeightKg ?? "";
+    aircraftStorageStatus.textContent = "Avion chargé.";
+}
+
+document.getElementById("newAircraft").addEventListener("click", () => aircraftAction(async () => {
+    clearAircraftSelection(); // Keep current speed/consumption as the new profile's initial settings.
+    calculateNavigation();
+}));
+
+document.getElementById("saveAircraft").addEventListener("click", () => aircraftAction(async () => {
+    const optionalNonNegative = (input, label) => {
+        if (String(input.value).trim() === "") return undefined;
+        const value = Number(input.value);
+        if (!Number.isFinite(value) || value < 0)
+            throw new Error(`${label} : nombre fini positif ou nul requis`);
+        return value;
+    };
+    const profile = { format: "MyNavAI-aircraft", version: 1,
+        name: aircraftName.value.trim(), registration: aircraftRegistration.value.trim(),
+        speedKt: speedToKt(Number(aircraftSpeed.value), speedUnit.value),
+        fuelConsumptionLph: Number(fuelConsumption.value),
+        ...Object.fromEntries([
+            ["emptyWeightKg", optionalNonNegative(emptyWeightKg, "Poids à vide")],
+            ["fuelReserveL", optionalNonNegative(fuelReserveL, "Réserve de carburant")],
+            ["taxiFuelReserveL", optionalNonNegative(taxiFuelReserveL, "Réserve de roulage")],
+            ["maxTakeoffWeightKg", optionalNonNegative(maxTakeoffWeightKg, "Poids maximum au décollage")]
+        ].filter(([, value]) => value !== undefined)) };
+    if (!profile.name) throw new Error("Donne un nom / type à l'avion");
+    if (!Number.isFinite(profile.speedKt) || profile.speedKt <= 0) throw new Error("Vitesse : nombre fini strictement positif requis");
+    if (!isValidFuelConsumption(profile.fuelConsumptionLph)) throw new Error("Consommation : nombre fini strictement positif requis");
+    const result = await routeRequest("/api/aircraft" + (selectedAircraftFilename ? "/" + encodeURIComponent(selectedAircraftFilename) : ""), {
+        method: selectedAircraftFilename ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile)
+    });
+    selectedAircraftFilename = result.filename;
+    aircraftName.value = result.name;
+    aircraftRegistration.value = result.registration;
+    await refreshAircraftList();
+    aircraftStorageStatus.textContent = "Avion enregistré.";
+}));
+
+document.getElementById("deleteAircraft").addEventListener("click", () => aircraftAction(async () => {
+    if (!selectedAircraftFilename) throw new Error("Choisis un avion à supprimer");
+    if (!window.confirm(`Supprimer l'avion « ${aircraftName.value} » ?`)) return;
+    await routeRequest("/api/aircraft/" + encodeURIComponent(selectedAircraftFilename), { method: "DELETE" });
+    clearAircraftSelection();
+    calculateNavigation();
+    await refreshAircraftList();
+    aircraftStorageStatus.textContent = "Avion supprimé. Réglages actuels et routes conservés.";
+}));
+
+function prepareNavigationSheet() {
+    calculateNavigation();
+    document.getElementById("printReturnRoute").hidden = !reverseRoute.checked;
+    document.getElementById("printAircraftRegistration").textContent = aircraftRegistration.value.trim();
+    document.getElementById("printRegistrationBlock").hidden = !selectedAircraftFilename || !aircraftRegistration.value.trim();
+    const fuelPlanText = document.getElementById("fuelPlanDisplay").textContent.replace(/^Devis carburant : /, "");
+    document.getElementById("printFuelPlanBlock").hidden = !fuelPlanText;
+    document.getElementById("printFuelPlan").textContent = fuelPlanText;
+    const passengerDisplay = document.getElementById("passengerWeightDisplay");
+    const passengerText = passengerDisplay.textContent.replace(/^Poids disponible passagers : /, "");
+    const printPassengerBlock = document.getElementById("printPassengerWeightBlock");
+    const printPassenger = document.getElementById("printPassengerWeight");
+    printPassengerBlock.hidden = passengerDisplay.hidden || !passengerText;
+    printPassenger.textContent = printPassengerBlock.hidden ? "" : passengerText;
+    printPassenger.className = passengerDisplay.className === "danger" ? "danger" : "";
+    const sheet = buildNavigationSheetWithUnits({
+        name: routeName.value,
+        speedKt: canonicalSpeedKt,
+        fuelConsumptionLph: Number(fuelConsumption.value),
+        windDirectionTrueDeg: windDirection.value,
+        windSpeedKt: canonicalWindSpeedKt,
+        magneticDeclinationDeg: Number(magneticDeclination.value),
+        waypoints: getEffectiveWaypoints(),
+        distanceUnit: distanceUnit.value,
+        speedUnit: speedUnit.value,
+        totalDistance: totalDistanceElement.textContent,
+        totalTime: totalTimeElement.textContent,
+        totalFuel: totalFuelElement.textContent
+    }, formatFlightTime);
+    for (const [id, text] of Object.entries({
+        printRouteName: sheet.name, printSpeed: sheet.speed,
+        printNavigationType: includeReturnFuel.checked ? "ALLER-RETOUR" : "ALLER SIMPLE",
+        printMagneticDeclination: sheet.magneticDeclination,
+        printFuel: sheet.totalFuel
+    })) document.getElementById(id).textContent = text;
+    renderWindIndicator(document.getElementById("printWind"),
+        document.getElementById("printWindArrow"), document.getElementById("printWindRotation"),
+        document.getElementById("printWindText"), sheet.windIndicator);
+    document.getElementById("printLeftLegDistanceUnit").textContent = sheet.distanceUnit;
+    const body = document.getElementById("printWaypointRows");
+    body.replaceChildren();
+    for (const [index, values] of sheet.rows.entries()) {
+        const row = document.createElement("tr");
+        row.className = "navigationWaypointRow";
+        const waypointValues = [values[0], values[1], "F", "A", "", values[2], values[10], values[11]];
+        waypointValues.forEach((value, cellIndex) => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            if (cellIndex === 1) {
+                cell.colSpan = 3;
+                cell.className = "navigationWaypointName";
+            }
+            if (cellIndex === 2) cell.className = "navigationHandwritingCell navigationFtaCell";
+            if (cellIndex === 3) cell.className = "navigationHandwritingCell navigationAtaCell";
+            if (cellIndex === 4) cell.className = "navigationHandwritingCell navigationRadioCell";
+            if (cellIndex === 5) cell.className = "navigationAltitudeCell";
+            if (cellIndex === 6 || cellIndex === 7) cell.className = "navigationCompactCell";
+            row.appendChild(cell);
+        });
+        body.appendChild(row);
+        if (index < sheet.legRows.length) {
+            const legRow = document.createElement("tr");
+            legRow.className = "navigationLegRow";
+            ["", ...sheet.legRows[index], "", "", "", ""].forEach(value => {
+                const cell = document.createElement("td");
+                cell.textContent = value;
+                legRow.appendChild(cell);
+            });
+            body.appendChild(legRow);
+        }
+    }
+    if (sheet.rows.length) {
+        const totalRow = document.createElement("tr");
+        totalRow.className = "navigationTotalRow";
+        ["", "TOTAL", sheet.totalDistance, sheet.totalTime, "", "", "", ""].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            totalRow.appendChild(cell);
+        });
+        body.appendChild(totalRow);
+    }
+}
+
+document.getElementById("printNavigation").addEventListener("click", () => {
+    if (!waypoints.length) {
+        status.textContent = "Aucun waypoint à imprimer";
+        return;
+    }
+    prepareNavigationSheet();
+    window.print();
+});
+
+window.addEventListener("beforeprint", prepareNavigationSheet);
+
+syncSpeedControls();
+
+updateWindIndicator();
+
+routeAction(() => updateSavedRouteList());
+installWaypointDragging({ surface: mapContainer, getWaypoints: () => waypoints, getZoom: () => zoom,
+    enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
+    toPdf: event => {
+        const rect = canvas.getBoundingClientRect();
+        return canvasPointToPdf(event.clientX - rect.left, event.clientY - rect.top, canvasRegion, zoom);
+    },
+    getBounds: () => pdfPage?.getViewport({ scale: 1 }),
+    preview: (id, point) => previewWaypointDrag(overlay, getEffectiveWaypoints(), id, point, zoom),
+    redraw: drawOverlay,
+    commit: () => { calculateNavigation(); updateWaypointList(); drawOverlay(); }
+});
+
+installMapPrinting({ button: document.getElementById("printMap"), viewer, map: mapContainer,
+    overlay, routeName, reverseRoute, getPage: () => pdfPage, getZoom: () => zoom,
+    waitForRenderIdle, getOperationsFilter: () => {
+        // Never silently omit enabled filtering while initial analysis is pending.
+        getPdfOperatorAnalysis();
+        return getCurrentPdfOperationsFilter();
+    }, status });
+// Independent startup read; does not apply any profile or change navigation inputs.
+refreshAircraftList().catch(error => { aircraftStorageStatus.textContent = error.message; });
+
+mapLoadPromise = loadMap().catch(error => {
+    console.error(error);
+    status.textContent = "ERREUR — F12 > Console";
+});

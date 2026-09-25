@@ -1,0 +1,12 @@
+{
+  "format": "MyNavAI-aircraft",
+  "version": 1,
+  "name": "Oscar Lima",
+  "registration": "FJ-BOL",
+  "speedKt": 80.99352051835852,
+  "fuelConsumptionLph": 15,
+  "emptyWeightKg": 300.8,
+  "fuelReserveL": 15,
+  "taxiFuelReserveL": 3,
+  "maxTakeoffWeightKg": 472
+}

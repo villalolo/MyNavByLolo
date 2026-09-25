@@ -1,0 +1,499 @@
+"use strict";
+
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
+const { parseCalibration } = require("./js/geography.mjs");
+const { isValidFuelConsumption } = require("./js/navigation-sheet.mjs");
+const { isValidAltitudeReference } = require("./js/waypoint-altitude.mjs");
+
+const MAX_BODY = 1024 * 1024;
+const FORMAT = "mynavai-route";
+const STATIC_FILES = new Map([
+    ["/", ["index.html", "text/html; charset=utf-8"]],
+    ["/index.html", ["index.html", "text/html; charset=utf-8"]],
+    ["/css/style.css", ["css/style.css", "text/css; charset=utf-8"]],
+    ["/js/app.js", ["js/app.js", "text/javascript; charset=utf-8"]],
+    ["/js/map-print.mjs", ["js/map-print.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/waypoint-drag.mjs", ["js/waypoint-drag.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/route-time-markers.mjs", ["js/route-time-markers.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/geography.mjs", ["js/geography.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/navigation-sheet.mjs", ["js/navigation-sheet.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/fuel-plan.mjs", ["js/fuel-plan.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/wind-navigation.mjs", ["js/wind-navigation.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/sidebar-domains.mjs", ["js/sidebar-domains.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/pdf-content-filter.mjs", ["js/pdf-content-filter.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/viewport-render.mjs", ["js/viewport-render.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/waypoint-order.mjs", ["js/waypoint-order.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/waypoint-altitude.mjs", ["js/waypoint-altitude.mjs", "text/javascript; charset=utf-8"]],
+    ["/maps/marseille-2026.pdf", ["maps/marseille-2026.pdf", "application/pdf"]],
+    ["/maps/marseille-2026.calibration.json", ["maps/marseille-2026.calibration.json", "application/json"]],
+    ["/node_modules/pdfjs-dist/build/pdf.mjs", ["node_modules/pdfjs-dist/build/pdf.mjs", "text/javascript; charset=utf-8"]],
+    ["/node_modules/pdfjs-dist/build/pdf.worker.mjs", ["node_modules/pdfjs-dist/build/pdf.worker.mjs", "text/javascript; charset=utf-8"]]
+]);
+
+function fail(status, message) {
+    throw Object.assign(new Error(message), { status });
+}
+
+function object(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validName(value, max, label) {
+    if (typeof value !== "string") fail(422, `${label} invalide`);
+    const name = value.trim().normalize("NFC");
+    if (!name || name.length > max || /[\u0000-\u001f\u007f]/.test(name)) {
+        fail(422, `${label} invalide (1 à ${max} caractères)`);
+    }
+    return name;
+}
+
+function number(value, min, max, label) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+        fail(422, `${label} invalide (${min} à ${max})`);
+    }
+    return value;
+}
+
+// Construct a fresh document: never persist derived fields or caller-supplied paths.
+function validateRoute(data) {
+    if (!object(data) || data.format !== FORMAT || data.version !== 1) {
+        fail(422, "Format de route ou version non pris en charge");
+    }
+    if (data.map !== "marseille-2026.pdf" || data.page !== 3) {
+        fail(422, "La route doit utiliser marseille-2026.pdf, page 3");
+    }
+    if (!Array.isArray(data.waypoints) || !data.waypoints.length || data.waypoints.length > 2000) {
+        fail(422, "La route doit contenir 1 à 2000 waypoints");
+    }
+    if (data.fuelConsumptionLph !== undefined && !isValidFuelConsumption(data.fuelConsumptionLph)) {
+        fail(422, "Consommation (L/h) : nombre fini strictement positif requis");
+    }
+    const ids = new Set();
+    if (data.selectedAircraftId !== undefined && data.selectedAircraftId !== null &&
+        (typeof data.selectedAircraftId !== "string" ||
+            !/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.json$/.test(data.selectedAircraftId) ||
+            /^(con|prn|aux|nul|com[0-9]|lpt[0-9])\.json$/i.test(data.selectedAircraftId)))
+        fail(422, "Identifiant d'avion invalide");
+    if (data.speedUnit !== undefined && !["kt", "km/h"].includes(data.speedUnit))
+        fail(422, "Unité de vitesse invalide");
+    if (data.distanceUnit !== undefined && !["NM", "km"].includes(data.distanceUnit))
+        fail(422, "Unité de distance invalide");
+    if (data.reverseRoute !== undefined && typeof data.reverseRoute !== "boolean")
+        fail(422, "Route inverse : booléen requis");
+    if (data.includeReturnFuel !== undefined && typeof data.includeReturnFuel !== "boolean")
+        fail(422, "Prévoir le retour : booléen requis");
+    for (const wp of data.waypoints) {
+        if (wp?.id === undefined) continue;
+        if (typeof wp.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(wp.id) || ids.has(wp.id))
+            fail(422, "Identifiant waypoint invalide ou dupliqué");
+        ids.add(wp.id);
+    }
+    if (data.timerIntervalMinutes !== undefined && ![0, 1, 2, 5].includes(data.timerIntervalMinutes))
+        fail(422, "Intervalle chrono invalide");
+    if (data.timerStartWaypointId !== undefined && data.timerStartWaypointId !== null && !ids.has(data.timerStartWaypointId))
+        fail(422, "Départ chrono inconnu");
+    const windDirectionTrueDeg = data.windDirectionTrueDeg === undefined ? undefined :
+        number(data.windDirectionTrueDeg, 0, 359.999999999, "Direction du vent (°T)");
+    const windSpeedKt = data.windSpeedKt === undefined ? undefined :
+        number(data.windSpeedKt, 0, 500, "Vitesse du vent (kt)");
+    const magneticDeclinationDeg = data.magneticDeclinationDeg === undefined ? undefined :
+        number(data.magneticDeclinationDeg, -180, 180, "Déclinaison magnétique (°)");
+    return {
+        format: FORMAT,
+        version: 1,
+        name: validName(data.name, 50, "Nom de route"),
+        map: data.map,
+        page: data.page,
+        speedKt: number(data.speedKt, 1, 500, "Vitesse vraie TAS (kt)"),
+        ...(data.fuelConsumptionLph !== undefined ? { fuelConsumptionLph: data.fuelConsumptionLph } : {}),
+        ...(windDirectionTrueDeg !== undefined ? { windDirectionTrueDeg } : {}),
+        ...(windSpeedKt !== undefined ? { windSpeedKt } : {}),
+        ...(magneticDeclinationDeg !== undefined ? { magneticDeclinationDeg } : {}),
+        ...(data.timerIntervalMinutes !== undefined ? { timerIntervalMinutes: data.timerIntervalMinutes } : {}),
+        ...(data.reverseRoute !== undefined ? { reverseRoute: data.reverseRoute } : {}),
+        ...(data.includeReturnFuel !== undefined ? { includeReturnFuel: data.includeReturnFuel } : {}),
+        ...(data.selectedAircraftId !== undefined ? { selectedAircraftId: data.selectedAircraftId } : {}),
+        ...(data.speedUnit !== undefined ? { speedUnit: data.speedUnit } : {}),
+        ...(data.distanceUnit !== undefined ? { distanceUnit: data.distanceUnit } : {}),
+        ...(data.timerStartWaypointId !== undefined ? { timerStartWaypointId: data.timerStartWaypointId } : {}),
+        waypoints: data.waypoints.map(wp => {
+            if (!object(wp)) fail(422, "Waypoint invalide");
+            const hasStructuredAltitude = Object.hasOwn(wp, "altitude") || Object.hasOwn(wp, "altitudeReference");
+            let altitude = null;
+            let altitudeReference = null;
+            if (hasStructuredAltitude) {
+                if (wp.altitude !== null && !Number.isFinite(wp.altitude)) fail(422, "Altitude invalide");
+                if (!isValidAltitudeReference(wp.altitudeReference, { allowNull: true })) fail(422, "Référence d'altitude invalide");
+                altitude = wp.altitude;
+                altitudeReference = wp.altitudeReference;
+            } else if (Object.hasOwn(wp, "altitudeFt")) {
+                // Legacy altitude has no known vertical reference; retain its value without inventing one.
+                altitude = number(wp.altitudeFt, 0, 20000, "Altitude (ft)");
+            }
+            return {
+                ...(wp.id !== undefined ? { id: wp.id } : {}),
+                name: validName(wp.name, 20, "Nom de waypoint"),
+                altitude,
+                altitudeReference,
+                x: number(wp.x, 0, 2863, "Coordonnée x"),
+                y: number(wp.y, 0, 1871, "Coordonnée y")
+            };
+        })
+    };
+}
+
+function safeFilename(filename) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.json$/.test(filename) ||
+        /^(con|prn|aux|nul|com[0-9]|lpt[0-9])\.json$/i.test(filename)) {
+        fail(400, "Identifiant de route invalide");
+    }
+    return filename;
+}
+
+function validateAircraft(data) {
+    if (!object(data) || data.format !== "MyNavAI-aircraft" || data.version !== 1) {
+        fail(422, "Format d'avion ou version invalide");
+    }
+    if (typeof data.registration !== "string" || data.registration.length > 80 ||
+        /[\u0000-\u001f\u007f]/.test(data.registration)) fail(422, "Identification invalide");
+    if (!Number.isFinite(data.speedKt) || data.speedKt <= 0) fail(422, "Vitesse : nombre fini strictement positif requis");
+    if (!isValidFuelConsumption(data.fuelConsumptionLph)) fail(422, "Consommation : nombre fini strictement positif requis");
+    const optionalNonNegative = (property, label) => {
+        if (data[property] === undefined) return {};
+        if (!Number.isFinite(data[property]) || data[property] < 0)
+            fail(422, `${label} : nombre fini positif ou nul requis`);
+        return { [property]: data[property] };
+    };
+    return {
+        format: "MyNavAI-aircraft", version: 1,
+        name: validName(data.name, 80, "Nom d'avion"),
+        registration: data.registration.trim().normalize("NFC"),
+        speedKt: data.speedKt, fuelConsumptionLph: data.fuelConsumptionLph,
+        ...optionalNonNegative("emptyWeightKg", "Poids à vide"),
+        ...optionalNonNegative("fuelReserveL", "Réserve de carburant"),
+        ...optionalNonNegative("taxiFuelReserveL", "Réserve de roulage"),
+        ...optionalNonNegative("maxTakeoffWeightKg", "Poids maximum au décollage")
+    };
+}
+
+function ensureAircraftDirectory(root) {
+    for (const relative of ["nav", "nav/aircraft"]) {
+        const target = checkedPath(root, relative, true);
+        if (!fs.existsSync(target)) fs.mkdirSync(target);
+        if (!fs.lstatSync(target).isDirectory()) fail(403, "Répertoire d'avions invalide");
+    }
+    return checkedPath(root, "nav/aircraft");
+}
+
+function aircraftPath(root, filename, allowMissing = false) {
+    ensureAircraftDirectory(root);
+    return checkedPath(root, `nav/aircraft/${safeFilename(filename)}`, allowMissing);
+}
+
+function readAircraft(root, filename) {
+    const target = aircraftPath(root, filename);
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > MAX_BODY) fail(422, "Fichier d'avion invalide");
+    let data;
+    try { data = JSON.parse(fs.readFileSync(target, "utf8")); }
+    catch { fail(422, "JSON d'avion invalide"); }
+    return validateAircraft(data);
+}
+
+function listAircraft(root) {
+    const aircraft = [], warnings = [];
+    for (const filename of fs.readdirSync(ensureAircraftDirectory(root))) {
+        if (!/\.json$/i.test(filename)) continue;
+        try {
+            const profile = readAircraft(root, filename);
+            aircraft.push({ filename, name: profile.name, registration: profile.registration });
+        } catch { warnings.push(`Fichier ignoré (invalide ou inaccessible) : ${filename}`); }
+    }
+    aircraft.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    return { aircraft, warnings };
+}
+
+function saveAircraft(root, data, filename) {
+    const profile = validateAircraft(data);
+    const directory = ensureAircraftDirectory(root);
+    if (filename !== undefined) readAircraft(root, filename); // Updates require an existing valid profile.
+    else {
+        const stem = slug(profile.registration || profile.name);
+        const occupied = new Set(fs.readdirSync(directory).map(name => name.toLowerCase()));
+        filename = `${stem}.json`;
+        if (occupied.has(filename.toLowerCase())) filename = `${stem}-${randomUUID().slice(0, 8)}.json`;
+        if (occupied.has(filename.toLowerCase())) fail(409, "Collision de fichier d'avion; réessayez");
+    }
+    const target = aircraftPath(root, filename, true);
+    const temporary = path.join(directory, `.aircraft-${randomUUID()}.tmp`);
+    let fd;
+    try {
+        fd = fs.openSync(temporary, "wx", 0o600);
+        fs.writeFileSync(fd, `${JSON.stringify(profile, null, 2)}\n`, "utf8");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(temporary, target);
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+    return { filename, name: profile.name, registration: profile.registration };
+}
+
+function slug(name) {
+    let result = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+    if (!result) result = "Route";
+    if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(result)) result = `Route-${result}`;
+    return result;
+}
+
+// No symlinks/junctions in any served/stored path; no directory or hard-link files.
+function checkedPath(root, relative, allowMissing = false) {
+    const parts = relative.split("/");
+    let current = root;
+    for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        if (!part || part === "." || part === ".." || /[\\:\0]/.test(part)) fail(400, "Chemin interdit");
+        current = path.join(current, part);
+        let stat;
+        try { stat = fs.lstatSync(current); }
+        catch (error) {
+            if (allowMissing && i === parts.length - 1 && error.code === "ENOENT") return current;
+            throw error;
+        }
+        if (stat.isSymbolicLink()) fail(403, "Lien de système de fichiers interdit");
+        if (i < parts.length - 1 && !stat.isDirectory()) fail(403, "Répertoire invalide");
+        if (i === parts.length - 1 && stat.isFile() && stat.nlink !== 1) fail(403, "Lien de fichier interdit");
+    }
+    return current;
+}
+
+function ensureRouteDirectory(root) {
+    for (const relative of ["nav", "nav/saved-routes"]) {
+        const target = checkedPath(root, relative, true);
+        if (!fs.existsSync(target)) fs.mkdirSync(target);
+        if (!fs.lstatSync(target).isDirectory()) fail(403, "Répertoire de routes invalide");
+    }
+    return checkedPath(root, "nav/saved-routes");
+}
+
+function routePath(root, filename, allowMissing = false) {
+    ensureRouteDirectory(root);
+    return checkedPath(root, `nav/saved-routes/${safeFilename(filename)}`, allowMissing);
+}
+
+function readRoute(root, filename) {
+    const target = routePath(root, filename);
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > MAX_BODY) fail(422, "Fichier de route invalide ou trop volumineux");
+    let data;
+    try { data = JSON.parse(fs.readFileSync(target, "utf8")); }
+    catch { fail(422, "JSON de route invalide"); }
+    return validateRoute(data);
+}
+
+function listRoutes(root) {
+    const routes = [], warnings = [];
+    for (const entry of fs.readdirSync(ensureRouteDirectory(root), { withFileTypes: true })) {
+        if (!/\.json$/i.test(entry.name)) continue;
+        try {
+            const route = readRoute(root, entry.name);
+            routes.push({ filename: entry.name, name: route.name });
+        } catch {
+            warnings.push(`Fichier ignoré (invalide ou inaccessible) : ${entry.name}`);
+        }
+    }
+    routes.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    return { routes, warnings };
+}
+
+function saveRoute(root, body) {
+    if (!object(body) || (body.overwrite !== undefined && typeof body.overwrite !== "boolean")) {
+        fail(422, "Requête de sauvegarde invalide");
+    }
+    const route = validateRoute(body.route);
+    const matching = listRoutes(root).routes.filter(item => item.name === route.name);
+    if (matching.length > 1) fail(409, "Plusieurs fichiers portent ce nom de route; corrigez les doublons");
+    let filename = matching[0]?.filename;
+    if (filename && !body.overwrite) fail(409, "Cette route existe déjà. La remplacer ?");
+    if (!filename) {
+        const occupied = new Set(fs.readdirSync(ensureRouteDirectory(root)).map(name => name.toLowerCase()));
+        filename = `${slug(route.name)}.json`;
+        if (occupied.has(filename.toLowerCase())) {
+            const hash = createHash("sha256").update(route.name).digest("hex").slice(0, 12);
+            filename = `${slug(route.name)}-${hash}.json`;
+        }
+        if (occupied.has(filename.toLowerCase())) fail(409, "Collision de nom de fichier; choisissez un autre nom de route");
+    }
+    const target = routePath(root, filename, true);
+    const temporary = path.join(ensureRouteDirectory(root), `.save-${randomUUID()}.tmp`);
+    let fd;
+    try {
+        fd = fs.openSync(temporary, "wx", 0o600);
+        fs.writeFileSync(fd, `${JSON.stringify(route, null, 2)}\n`, "utf8");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(temporary, target);
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+    return { filename, name: route.name };
+}
+
+async function readBody(req) {
+    if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
+        fail(415, "Content-Type application/json requis");
+    }
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY) fail(413, "Requête trop volumineuse (maximum 1 Mio)");
+        chunks.push(chunk);
+    }
+    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    catch { fail(400, "JSON invalide"); }
+}
+
+function validatedCalibration(data) {
+    try { return parseCalibration(data, { strict: true }).document; }
+    catch (error) { fail(422, error.message); }
+}
+
+function readCalibration(root) {
+    const target = checkedPath(root, "maps/marseille-2026.calibration.json");
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > MAX_BODY) fail(422, "Fichier de calibration invalide");
+    let data;
+    try { data = JSON.parse(fs.readFileSync(target, "utf8")); }
+    catch { fail(422, "JSON de calibration invalide"); }
+    return validatedCalibration(data);
+}
+
+function saveCalibration(root, data) {
+    const document = validatedCalibration(data);
+    // Fixed target only. Never accept a filename/path from the request.
+    const target = checkedPath(root, "maps/marseille-2026.calibration.json", true);
+    if (fs.existsSync(target) && !fs.statSync(target).isFile()) fail(403, "Fichier de calibration requis");
+    const temporary = path.join(path.dirname(target), `.calibration-${randomUUID()}.tmp`);
+    let fd;
+    try {
+        fd = fs.openSync(temporary, "wx", 0o600);
+        fs.writeFileSync(fd, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(temporary, target);
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+    return { saved: "maps/marseille-2026.calibration.json" };
+}
+
+function json(res, status, data) {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(data));
+}
+
+function createServer({ root = __dirname } = {}) {
+    root = fs.realpathSync(root);
+    ensureRouteDirectory(root);
+    ensureAircraftDirectory(root);
+    return http.createServer(async (req, res) => {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        try {
+            // Local-only host/origin checks also prevent cross-site requests and DNS rebinding.
+            const port = req.socket.localPort;
+            const allowedHosts = [`localhost:${port}`, `127.0.0.1:${port}`];
+            if (!allowedHosts.includes(req.headers.host)) fail(403, "Hôte interdit");
+            if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) fail(403, "Origine interdite");
+            if (req.headers["sec-fetch-site"] === "cross-site") fail(403, "Requête externe interdite");
+            let pathname;
+            try { pathname = decodeURIComponent(req.url.split("?")[0]); }
+            catch { fail(400, "URL invalide"); }
+            if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
+                fail(400, "Chemin interdit");
+            }
+            if (pathname === "/api/aircraft") {
+                if (req.method === "GET") return json(res, 200, listAircraft(root));
+                if (req.method === "POST") return json(res, 200, saveAircraft(root, await readBody(req)));
+                fail(405, "Méthode non autorisée");
+            }
+            if (pathname.startsWith("/api/aircraft/")) {
+                const filename = safeFilename(pathname.slice("/api/aircraft/".length));
+                if (req.method === "GET") return json(res, 200, readAircraft(root, filename));
+                if (req.method === "PUT") return json(res, 200, saveAircraft(root, await readBody(req), filename));
+                if (req.method === "DELETE") {
+                    const target = aircraftPath(root, filename);
+                    if (!fs.statSync(target).isFile()) fail(403, "Fichier d'avion requis");
+                    fs.unlinkSync(target);
+                    return json(res, 200, { deleted: filename });
+                }
+                fail(405, "Méthode non autorisée");
+            }
+            if (pathname === "/api/calibration") {
+                if (req.method === "GET") return json(res, 200, readCalibration(root));
+                if (req.method === "PUT") return json(res, 200, saveCalibration(root, await readBody(req)));
+                fail(405, "Méthode non autorisée");
+            }
+            if (pathname === "/api/routes") {
+                if (req.method === "GET") return json(res, 200, listRoutes(root));
+                if (req.method === "POST") {
+                    const body = await readBody(req);
+                    // Synchronous filesystem transaction: concurrent requests cannot interleave saves.
+                    return json(res, 200, saveRoute(root, body));
+                }
+                fail(405, "Méthode non autorisée");
+            }
+            if (pathname.startsWith("/api/routes/")) {
+                const filename = safeFilename(pathname.slice("/api/routes/".length));
+                if (req.method === "GET") return json(res, 200, readRoute(root, filename));
+                if (req.method === "DELETE") {
+                    const target = routePath(root, filename);
+                    if (!fs.statSync(target).isFile()) fail(403, "Fichier de route requis");
+                    fs.unlinkSync(target);
+                    return json(res, 200, { deleted: filename });
+                }
+                fail(405, "Méthode non autorisée");
+            }
+            const asset = STATIC_FILES.get(pathname);
+            if (!asset) fail(404, "Ressource introuvable");
+            if (req.method !== "GET" && req.method !== "HEAD") fail(405, "Méthode non autorisée");
+            const target = checkedPath(root, asset[0]);
+            const stat = fs.statSync(target);
+            if (!stat.isFile()) fail(404, "Ressource introuvable");
+            res.writeHead(200, { "Content-Type": asset[1], "Content-Length": stat.size, "Cache-Control": "no-cache" });
+            if (req.method === "HEAD") return res.end();
+            const stream = fs.createReadStream(target);
+            stream.on("error", () => res.destroy());
+            res.on("close", () => stream.destroy());
+            stream.pipe(res);
+        } catch (error) {
+            const status = error.status || (error.code === "ENOENT" ? 404 : 500);
+            if (status === 500) console.error(`Internal server error during ${req.method} ${req.url}`, error);
+            const message = status === 500 ? "Erreur du serveur local" :
+                error.code === "ENOENT" ? "Ressource introuvable" : error.message;
+            if (!res.headersSent) json(res, status, { error: message });
+            else res.destroy();
+        }
+    });
+}
+
+if (require.main === module) {
+    const server = createServer();
+    server.on("error", error => {
+        console.error(error.code === "EADDRINUSE" ? "Le port 3000 est déjà utilisé. Arrêtez l'ancien serveur." : error.message);
+        process.exitCode = 1;
+    });
+    server.listen(3000, "127.0.0.1", () => console.log("MyNavAI : http://localhost:3000 — Ctrl+C pour arrêter"));
+}
+
+module.exports = { createServer, validateRoute, validateAircraft };

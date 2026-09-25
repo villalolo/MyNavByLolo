@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>MyNavAI</title>
+
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+
+<header id="toolbar">
+
+    <strong>MyNavAI</strong>
+
+    <div class="toolbar-separator"></div>
+
+    <button id="zoomOut" title="Zoom arrière">−</button>
+    <button id="zoomIn" title="Zoom avant">+</button>
+    <button id="zoomReset">100%</button>
+    <button id="centerRoute">Centrer sur la route</button>
+    <details id="pdfDisplayFilters">
+        <summary>Affichage PDF</summary>
+        <div class="pdfFilterMenu">
+            <label class="pdfFilterMaster" title="Images raster intÃ©grÃ©es au PDF"><input id="pdfFilterImages" type="checkbox" checked> Images</label>
+            <div class="pdfFilterSubgroups">
+                <label><input id="pdfSubImageTiles" type="checkbox" checked> Fond raster principal</label>
+                <label><input id="pdfSubImageLarge" type="checkbox" checked> Raster secondaire</label>
+            </div>
+            <label class="pdfFilterMaster" title="Lignes, polygones, remplissages et tracÃ©s vectoriels"><input id="pdfFilterVectors" type="checkbox" checked> Vecteurs</label>
+            <div class="pdfFilterSubgroups">
+                <label><input id="pdfSubVectorNeutral" type="checkbox" checked> Noir / gris</label>
+                <label><input id="pdfSubVectorBlue" type="checkbox" checked> Bleu / cyan</label>
+                <label><input id="pdfSubVectorRed" type="checkbox" checked> Magenta / rouge</label>
+                <label><input id="pdfSubVectorGreen" type="checkbox" checked> Vert</label>
+                <label><input id="pdfSubVectorOther" type="checkbox" checked> Autres vecteurs</label>
+            </div>
+            <label class="pdfFilterMaster" title="Textes et glyphes dessinÃ©s par le PDF"><input id="pdfFilterText" type="checkbox" checked> Textes</label>
+            <div class="pdfFilterSubgroups">
+                <label><input id="pdfSubTextNeutral" type="checkbox" checked> Texte noir / gris</label>
+                <label><input id="pdfSubTextBlueGreen" type="checkbox" checked> Texte bleu / vert</label>
+                <label><input id="pdfSubTextWarm" type="checkbox" checked> Texte rouge / brun</label>
+            </div>
+            <label class="pdfFilterMaster" title="Autres opÃ©rations graphiques PDF non classÃ©es"><input id="pdfFilterOther" type="checkbox" checked> Autres</label>
+        </div>
+    </details>
+    <button id="calibrateBtn">Calibration</button>
+
+    <span id="zoomIndicator">Zoom : 100%</span>
+
+    <span id="windIndicator" role="img" aria-label="Vent calme"
+          title="Vent : direction d’origine (FROM) ; flèche vers la destination (TO)">
+        <svg id="windIndicatorArrow" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" visibility="hidden">
+            <g id="windIndicatorRotation">
+                <path d="M12 21 V3 M8 9 L12 3 L16 9" />
+            </g>
+        </svg>
+        <span id="windIndicatorText">CALME</span>
+    </span>
+
+    <span id="fuelPlanDisplay" hidden></span>
+    <span id="passengerWeightDisplay" hidden></span>
+
+    <span id="status">Initialisation...</span>
+
+</header>
+
+
+<div id="workspace">
+    <nav id="domainSelector" aria-label="Domaines">
+        <button type="button" class="domainButton selected" data-domain="route" aria-selected="true">ROUTE</button>
+        <button type="button" class="domainButton" data-domain="aircraft" aria-selected="false">AIRCRAFT</button>
+        <button type="button" class="domainButton" data-domain="meteo" aria-selected="false">METEO</button>
+    </nav>
+
+    <aside id="contextPanel">
+      <section id="routePanel" class="domainPanel" data-domain-panel="route">
+        <h2>Route</h2>
+        <div id="routeManager">
+          <label for="routeName">Nom de la route</label>
+          <input id="routeName" type="text" maxlength="50" placeholder="Ex. Candillargues - Nîmes">
+          <button id="saveRoute">Sauver la route</button>
+          <button id="printNavigation" type="button">Imprimer la navigation</button>
+          <button id="printMap" type="button">Imprimer la carte</button>
+          <label><input id="reverseRoute" type="checkbox"> Route inverse</label>
+          <label><input id="includeReturnFuel" type="checkbox"> Prévoir le retour</label>
+          <label for="savedRoutes">Routes sauvegardées</label>
+          <select id="savedRoutes"><option value="">-- Choisir une route --</option></select>
+          <div class="routeButtons"><button id="loadRoute">Charger</button><button id="deleteRoute">Supprimer</button></div>
+          <div id="routeStorageStatus" role="status"></div>
+          <details>
+            <summary>Importer des routes</summary>
+            <p>Les anciennes routes du navigateur sont conservées.</p>
+            <button id="importBrowserRoutes" type="button">Importer depuis ce navigateur</button>
+            <label for="importRouteFile">Importer un fichier JSON (route ou anciennes routes)</label>
+            <input id="importRouteFile" type="file" accept=".json,application/json">
+            <div id="migrationStatus" role="status"></div>
+          </details>
+        </div>
+        <hr>
+        <label for="magneticDeclination">DM — Déclinaison magnétique</label>
+        <div class="inputUnit">
+          <input id="magneticDeclination" type="number" min="-180" max="180" step="0.1" value="0">
+          <span>° (+ Est / − Ouest)</span>
+        </div>
+        <p id="magneticDeclinationError" role="status"></p>
+        <section id="routeTimerControls">
+          <label for="timerInterval">Repères temps</label>
+          <select id="timerInterval">
+            <option value="0">Off</option><option value="1">1 min</option>
+            <option value="2">2 min</option><option value="5">5 min</option>
+          </select>
+          <label for="timerStart">Départ chrono</label>
+          <select id="timerStart" disabled></select>
+        </section>
+        <div class="routeTotals">
+          <div class="aircraftInfo"><div>Distance totale</div><strong id="totalDistance">-- NM</strong></div>
+          <div class="aircraftInfo"><div>Temps total</div><strong id="totalTime">--:--</strong></div>
+          <div class="aircraftInfo"><div>Carburant total</div><strong id="totalFuel">-- L</strong></div>
+        </div>
+        <hr>
+        <section id="calibrationPanel">
+          <h2>Calibration</h2>
+          <p id="calibrationInfo">Chargement de la calibration...</p>
+          <button id="saveCalibration" type="button" disabled>Enregistrer la calibration</button>
+          <button id="cancelCalibration" type="button" hidden>Annuler la calibration</button>
+          <p id="calibrationMessage" role="status"></p>
+        </section>
+        <hr>
+        <h2>Waypoints</h2>
+        <button id="addWaypoint">+ Nouveau waypoint</button>
+        <div id="addInstructions">Clique sur « Nouveau waypoint » puis clique sur la carte.</div>
+        <div id="waypointList"></div>
+      </section>
+
+      <section id="aircraftPanel" class="domainPanel" data-domain-panel="aircraft" hidden>
+        <h2>Aircraft</h2>
+        <label for="savedAircraft">Avion</label>
+        <select id="savedAircraft"><option value="">Aucun avion sélectionné</option></select>
+        <label for="aircraftName">Nom / Type</label>
+        <input id="aircraftName" type="text" maxlength="80">
+        <label for="aircraftRegistration">Immatriculation / Identification</label>
+        <input id="aircraftRegistration" type="text" maxlength="80">
+
+        <label for="distanceUnit">Unit&eacute; distance</label>
+        <select id="distanceUnit"><option value="NM">NM</option><option value="km">km</option></select>
+
+        <label for="speedUnit">Unit&eacute; vitesse</label>
+        <select id="speedUnit"><option value="kt">kt</option><option value="km/h">km/h</option></select>
+
+        <label>
+            Vitesse vraie (TAS)
+
+            <div class="inputUnit">
+
+                <input
+                    id="aircraftSpeed"
+                    type="number"
+                    min="1"
+                    step="any"
+                    value="90">
+
+                <span id="speedUnitLabel">kt</span>
+
+            </div>
+
+        </label>
+
+
+        <label for="baseFactor">Fb</label>
+        <div class="inputUnit">
+            <input id="baseFactor" type="number" min="0" step="any" value="0.667"
+                   aria-describedby="baseFactorError">
+            <span id="baseFactorUnit">min/NM</span>
+        </div>
+        <p id="baseFactorError" role="status"></p>
+        <label for="fuelConsumption">Consommation</label>
+        <div class="inputUnit">
+            <input id="fuelConsumption" type="number" min="0" step="any" required
+                   aria-describedby="fuelConsumptionError">
+            <span>L/h</span>
+        </div>
+        <p id="fuelConsumptionError" role="status"></p>
+        <label for="emptyWeightKg">Poids à vide</label>
+        <div class="inputUnit">
+            <input id="emptyWeightKg" type="number" min="0" step="any">
+            <span>kg</span>
+        </div>
+        <label for="fuelReserveL">Réserve de carburant</label>
+        <div class="inputUnit">
+            <input id="fuelReserveL" type="number" min="0" step="any">
+            <span>L</span>
+        </div>
+        <label for="taxiFuelReserveL">Réserve de roulage</label>
+        <div class="inputUnit">
+            <input id="taxiFuelReserveL" type="number" min="0" step="any">
+            <span>L</span>
+        </div>
+        <label for="maxTakeoffWeightKg">Poids max. au décollage</label>
+        <div class="inputUnit">
+            <input id="maxTakeoffWeightKg" type="number" min="0" step="any">
+            <span>kg</span>
+        </div>
+        <div class="aircraftButtons">
+            <button id="newAircraft">Nouvel avion</button>
+            <button id="saveAircraft">Enregistrer</button>
+            <button id="deleteAircraft">Supprimer</button>
+        </div>
+        <p id="aircraftStorageStatus" role="status"></p>
+      </section>
+
+      <section id="meteoPanel" class="domainPanel" data-domain-panel="meteo" hidden>
+        <h2>Meteo</h2>
+        <h3>Vent</h3>
+        <label for="windDirection">Direction (vient de)</label>
+        <div class="inputUnit">
+          <input id="windDirection" type="number" min="0" max="359.9" step="0.1" value="0">
+          <span>°T</span>
+        </div>
+        <label for="windSpeed">Vitesse</label>
+        <div class="inputUnit">
+          <input id="windSpeed" type="number" min="0" step="any" value="0">
+          <span id="windSpeedUnitLabel">kt</span>
+        </div>
+        <p id="windError" role="status"></p>
+        <p>Vent météorologique exprimé par sa direction de provenance.</p>
+      </section>
+    </aside>
+
+    <main id="viewer">
+      <div id="mapContainer"><canvas id="pdfCanvas"></canvas><svg id="waypointOverlay"></svg></div>
+    </main>
+
+</div>
+
+
+<section id="navigationPrintSheet" aria-label="Feuille de navigation">
+    <h1>MyNavAI</h1>
+    <h2 id="printRouteName"></h2>
+    <p id="printReturnRoute" hidden><strong>ROUTE RETOUR</strong></p>
+    <dl class="printSummary">
+        <div id="printRegistrationBlock" hidden><dt>Immatriculation</dt><dd id="printAircraftRegistration"></dd></div>
+        <div><dt>TAS</dt><dd id="printSpeed"></dd></div>
+        <div><dt>Navigation :</dt><dd id="printNavigationType"></dd></div>
+        <div><dt>Vent :</dt><dd id="printWind" role="img">
+            <svg id="printWindArrow" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" visibility="hidden">
+                <g id="printWindRotation"><path d="M12 21 V3 M8 9 L12 3 L16 9" /></g>
+            </svg>
+            <span id="printWindText"></span>
+        </dd></div>
+        <div><dt>Dm</dt><dd id="printMagneticDeclination"></dd></div>
+        <div><dt>Carburant total consommé</dt><dd id="printFuel"></dd></div>
+        <div id="printFuelPlanBlock" hidden><dt>Devis carburant</dt><dd id="printFuelPlan"></dd></div>
+        <div id="printPassengerWeightBlock" hidden><dt>Poids dispo</dt><dd id="printPassengerWeight"></dd></div>
+    </dl>
+    <table class="printAtis printAtisDeparture" aria-label="Informations DÉPART">
+        <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>
+        <tbody>
+            <tr class="atisHead"><th class="atisContext">DÉPART</th><th>Info</th><th>Heure</th><th colspan="2">App/CFU</th><th>Sunset</th><th>Pt Rosée</th><th>Vent ° / Kt</th><th>Visi</th><th>T°</th><th>QNH</th><th>Remarques</th></tr>
+            <tr class="atisWriting"><th>ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
+            <tr class="atisWriting"><th>Clearance</th><td></td><td colspan="3"></td><th>Horamètre</th><td colspan="2"></td><th>Bloc Départ</th><td colspan="2"></td></tr>
+        </tbody>
+    </table>
+    <table class="navigationPrintTable">
+        <colgroup>
+            <col class="printNumber"><col class="printLeftCourse"><col class="printLeftDistance">
+            <col class="printLeftEte"><col class="printFta"><col class="printAta"><col class="printRadio"><col class="printAltitude">
+            <col class="printPassage"><col class="printConsumed">
+        </colgroup>
+        <thead><tr>
+            <th scope="col"></th><th scope="col">CM/RV</th>
+            <th scope="col">DISTANCE<br>(<span id="printLeftLegDistanceUnit">NM</span>)</th>
+            <th scope="col">ETE</th><th scope="col">FTA</th><th scope="col">ATA</th>
+            <th scope="col">RADIO</th>
+            <th scope="col" class="navigationAltitudeCell">Altitude planifiée</th>
+            <th scope="col" class="navigationCompactCell">Passage</th><th scope="col" class="navigationCompactCell">E95(l)</th>
+        </tr></thead>
+        <tbody id="printWaypointRows"></tbody>
+    </table>
+    <table class="printAtis printAtisArrival" aria-label="Informations ARRIVÉE">
+        <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>
+        <tbody>
+            <tr class="atisHead"><th class="atisContext">ARRIVÉE</th><th>Info</th><th>Heure</th><th colspan="2">App/CFU</th><th>Sunset</th><th>Pt Rosée</th><th>Vent ° / Kt</th><th>Visi</th><th>T°</th><th>QNH</th><th>Remarques</th></tr>
+            <tr class="atisWriting"><th>ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
+            <tr class="atisWriting"><th>Clearance</th><td></td><td colspan="3"></td><th>Horamètre</th><td colspan="2"></td><th>Bloc Départ</th><td colspan="2"></td></tr>
+        </tbody>
+    </table>
+</section>
+
+<!-- WAYPOINT DIALOG -->
+
+<dialog id="waypointDialog">
+
+    <form id="waypointForm">
+
+        <h3 id="waypointDialogTitle">Nouveau waypoint</h3>
+
+        <label>
+            Nom
+
+            <input
+                id="waypointName"
+                type="text"
+                maxlength="20"
+                required>
+        </label>
+
+        <label>Altitude
+            <span class="waypointAltitudeEditor">
+                <input id="waypointAltitude" type="number" step="any" placeholder="2500">
+                <select id="waypointAltitudeReference" aria-label="Référence verticale">
+                    <option>QNH</option><option>QFE</option><option>FL</option><option>AMSL</option><option>ASFC</option>
+                </select>
+            </span>
+        </label>
+        <p id="waypointAltitudeError" role="alert"></p>
+
+        <label for="waypointInsertion">
+            Insérer
+            <select id="waypointInsertion"></select>
+        </label>
+        <p id="waypointInsertionError" role="alert"></p>
+
+        <div class="dialogButtons">
+
+            <button
+                type="button"
+                id="cancelWaypoint">
+                Annuler
+            </button>
+
+            <button type="submit" id="saveWaypoint">
+                Ajouter
+            </button>
+
+        </div>
+
+    </form>
+
+</dialog>
+
+
+<dialog id="calibrationDialog" aria-labelledby="calibrationPointTitle">
+    <form id="calibrationForm">
+        <h3 id="calibrationPointTitle">Coordonnées du point</h3>
+        <p>Saisis les coordonnées exactes du point cliqué. Minutes avec point ou virgule.</p>
+        <fieldset>
+            <legend>Latitude</legend>
+            <label>Degrés (0–90) <input id="latitudeDegrees" inputmode="numeric" required></label>
+            <label>Minutes [0–60[ <input id="latitudeMinutes" inputmode="decimal" required></label>
+            <label>Hémisphère <select id="latitudeHemisphere"><option>N</option><option>S</option></select></label>
+        </fieldset>
+        <fieldset>
+            <legend>Longitude</legend>
+            <label>Degrés (0–180) <input id="longitudeDegrees" inputmode="numeric" required></label>
+            <label>Minutes [0–60[ <input id="longitudeMinutes" inputmode="decimal" required></label>
+            <label>Hémisphère <select id="longitudeHemisphere"><option>E</option><option>W</option></select></label>
+        </fieldset>
+        <p id="calibrationPointError" role="alert"></p>
+        <div class="dialogButtons">
+            <button id="cancelCalibrationPoint" type="button">Annuler la calibration</button>
+            <button type="submit">Valider ce point</button>
+        </div>
+    </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+
+</body>
+</html>

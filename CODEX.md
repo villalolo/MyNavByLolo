@@ -1,0 +1,899 @@
+# MyNavAI technical context and working instructions
+
+## CODEX-022-FIX3 departure and arrival ATIS forms (2026-09-25)
+
+The print sheet now has two independent static HTML tables: `printAtisDeparture` below the compact header and before the navigation table, and `printAtisArrival` after the navigation table/TOTAL. Both are blank handwriting forms; their context labels are **DÉPART** and **ARRIVÉE**. No JavaScript population, inputs, operational data, route/aircraft persistence or web UI controls were added. All navigation, wind, fuel and mass calculations remain unchanged.
+
+Both forms reproduce the supplied screenshot's unequal horizontal proportions using the same twelve-column colgroup and three-row structure. The heading has Info, Heure, App/CFU (colspan 2), Sunset, Pt Rosée, Vent ° / Kt, Visi, T°, QNH and Remarques. The ATIS writing row splits App/CFU into two blank cells. The Clearance row keeps the narrow Info cell, merges Heure/App/CFU into a three-column blank area, places Horamètre under Sunset with a two-column blank area, and Bloc Départ under Visi with a two-column blank area. Remarques spans both writing rows. Context titles use the reference's unbordered upper-left area. All `td` cells are empty; both forms have identical structure/proportions.
+
+Shared print CSS column-weight variables retain the existing navigation widths (3/7/4/4/3/3/10/16/5/4, total 59). The ATIS width derives from the sum through RADIO (34/59), with collapsed-border compensation. Both left edges align with the number column's left edge and both right edges with RADIO's right edge; the forms do not extend into Altitude, Passage or E95(l). Changing the shared RADIO weight also updates the ATIS span. Each block measures approximately **157.3 mm wide × 18.3 mm high**, including its compact title/header; the heading is 4 mm and each handwriting row 7 mm. There is a **3 mm gap** before navigation and after TOTAL. Blocks have `break-inside: avoid` and remain independent from navigation rows/borders.
+
+To retain one A4 landscape page for the six-waypoint representative route even with ROUTE RETOUR, navigation header/leg/TOTAL vertical padding is reduced to 1 mm, the route-title bottom margin to 2 mm and summary bottom margin to 3 mm. Navigation text sizes, column widths, waypoint handwriting heights, row structure and values remain unchanged. No clipping, hidden overflow, forced return page or duplicate navigation table was introduced. Unusually long routes retain normal readable pagination.
+
+Verification: **148/148 automated tests pass**; JavaScript syntax checks pass. Tests cover the exact reference labels/colspans/rowspan, identical forms, blank fields, order and independence, existing header/table, unchanged column weights and absence of ATIS data in saved route JSON. Real headless Chrome screenshots were visually inspected against the reference. All four generated PDFs (both display directions and planned-return settings) fit one A4 landscape page. At 1032 px printable width, each block is 594.625 × 69.015625 px; its left edge is exactly navigation's left edge, and its right edge is within 0.063 px of RADIO's measured border. Gaps measure 11.328125 px (3 mm). No checked heading or compact value clips; RADIO/F/A handwriting cells, altitude, Passage/E95, TOTAL, fuel and mass remain correct. The 60-waypoint overflow fixture also generates a PDF without a clipping rule. Native interactive Print Preview and a physical printer were not exercised. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-B4YzKV`.
+
+Changed files: `index.html`, `css/style.css`, `test/routes.test.js`, `test/manual-navigation-legs.cjs`, `CODEX.md`. No production JavaScript changed.
+
+## CODEX-022-FIX2 printed RADIO handwriting column (2026-09-25)
+
+PRINT ONLY: add **RADIO** immediately after ATA and before Altitude planifiée. Each waypoint has one intentionally empty `navigationRadioCell`, using the existing handwriting-cell styling and 9 mm height. No identifier, frequency, automatic content, editor/control, data property or persistence is added. Leg and TOTAL rows receive one extra blank cell to retain alignment; the approved CM/RV, DISTANCE, ETE values and TOTAL distance/time are unchanged.
+
+RADIO uses **10% declared column width**, taken entirely from Altitude, which changes **26% -> 16%**. The existing declared sum stays 59%, preserving all other actual column widths. On A4 landscape this gives approximately **46.2 mm RADIO**, with Altitude **120.2 -> 74.0 mm**. RADIO is wider than FTA/ATA and has room for handwriting such as RHONE 119.700. Passage remains 5% declared (about 23.1 mm) and E95(l) 4% (about 18.5 mm), with unchanged compact padding. The table still fits the printable width, with centered RADIO heading and aligned borders. All compact header fields, previous removals, navigation type, fuel/mass displays and route-direction behavior remain unchanged.
+
+Verification: **147/147 automated tests pass**; JavaScript syntax checks pass. Regression coverage checks exact column order, blank RADIO on every waypoint in both directions and units, blank leg cells, unchanged F/A cells and TOTAL values, and no new waypoint JSON properties after print/save/load. Real headless Chrome screenshots were visually inspected; four PDFs (both directions and both planned-return states) each contain one A4 landscape page. Browser geometry checks confirm unchanged first six columns and unchanged Passage/E95 widths and positions. At 1032 px printable width, RADIO is 174.75 px; Altitude changes 454.359375 -> 279.609375 px; handwriting rows are 34.015625 px high (9 mm). Checked text does not clip. Native interactive Print Preview and a physical printer were not exercised. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-IEboct`.
+
+Changed files: `index.html`, `css/style.css`, `js/app.js`, `test/routes.test.js`, `test/manual-navigation-legs.cjs`, `CODEX.md`.
+
+## CODEX-022-FIX1 compact printed sheet (2026-09-25)
+
+This section supersedes earlier print-header and right-column descriptions. PRINT ONLY: remove the Avion/name block, Temps total header block and the entire explanatory paragraph (`printNavigationNote`). Keep Immatriculation with its existing selected-profile/nonempty-registration visibility rule. Shorten print labels to **TAS**, **Dm**, **Poids dispo**, and rename the cumulative consumed-fuel column exactly **E95(l)**. Values, units, signs, missing-data handling and negative passenger-weight styling are unchanged. The web application's names, labels, warnings, panels, aircraft/route data, persistence and all calculations remain unchanged; the existing snapshot note is simply no longer rendered in print.
+
+Passage's declared colgroup width changes **15% -> 5%** and consumed fuel **15% -> 4%**. Horizontal padding for those two headings and waypoint cells changes **1 mm -> 0.5 mm** per side; borders and font sizes remain. The existing fixed-layout table normalizes the declared percentages, whose sum is 59%; actual A4 landscape widths are approximately **69.4 -> 23.1 mm** for Passage and **69.4 -> 18.5 mm** for E95(l). The recovered 21 declared percentage points go to Altitude (5% -> 26%) so the full-width table keeps exactly the existing physical widths and boundaries for #, CM/RV, DISTANCE, ETE, FTA and ATA. No spacer or duplicate column is added. Altitude content/formatting and all waypoint, leg, F/A handwriting and TOTAL values remain unchanged.
+
+CODEX-022 removals remain in effect. Navigation still follows `includeReturnFuel` independently of Route inverse, with one existing navigation table and no generated return sheet. Bottom TOTAL distance/ETE and the authoritative CODEX-020 fuel and CODEX-021 passenger-weight displays remain unchanged.
+
+Verification: **146/146 automated tests pass**; app and browser-check JavaScript syntax checks pass. Real headless Chrome print-media screenshots were visually inspected at approximately A4's printable width (1032 px). Four generated PDFs (both navigation types in both display directions) each contain one page. Browser measurements compare the previous and new width rules: the first six column positions/widths are unchanged, Passage is 262.125 -> 87.375 px and E95(l) is 262.1875 -> 69.953125 px, with no text overlap/clipping in the checked headers or cells. Passage and E95 values match the reference saved route; fuel/mass remain 20.7 L / 14.5 kg / 200.5 kg available one-way and 28.1 L / 19.7 kg / 195.3 kg available with planned return. Native interactive Print Preview and a physical printer were not exercised. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-rajvlj`.
+
+Changed files: `index.html`, `css/style.css`, `js/app.js`, `test/routes.test.js`, `test/manual-navigation-legs.cjs`, `CODEX.md`.
+
+## CODEX-022 printed navigation cleanup (2026-09-25)
+
+This section supersedes historical print-field descriptions below. Changes are PRINT ONLY: the header no longer renders Fb, Fv moyen, Consommation or Distance totale, and the table no longer renders VS (heading, cells or colgroup). The existing snapshot calculations remain available, including `averageWindFactor`; Fb, consumption, distance and VS retain their existing application controls/displays and calculations. Inspection found no separate screen Fv moyen display, so none was added or removed. No web UI layout, navigation/wind/fuel/mass formula, aircraft profile, persistence, map, timer or route-direction behavior changed.
+
+The header adds **Navigation : ALLER SIMPLE** when the existing `includeReturnFuel` / **Prévoir le retour** checkbox is false and **Navigation : ALLER-RETOUR** when true. This is independent of **Route inverse**, whose effective waypoint order and ROUTE RETOUR banner remain unchanged. There is still one navigation sheet/table: planned return never creates a return table, second sheet or forced return page break. The existing normal-flow pagination for unusually long routes is retained; both modes of the saved six-waypoint route fit one A4 landscape page.
+
+The table now contains **# | CM/RV | DISTANCE | ETE | FTA | ATA | Altitude planifiée | Passage | Carburant consommé**. Waypoint cells project existing snapshot indexes 0, 1, 2, 10 and 11 with the existing name colspan and F/A handwriting cells. Duplicate RV/CV/CM and Branche/Cumul/Temps branche columns remain absent. CM/RV, distance, ETE, FTA/ATA and altitude keep their structure, formatting and width rules. VS's former 7% width is absorbed by Passage (8% to 15%), retaining the total declared width and thus the browser's existing proportional left-column widths. The bottom **TOTAL | total distance | total ETE** still consumes `sheet.totalDistance` / `sheet.totalTime` unchanged.
+
+The fuel and passenger-weight print displays still consume the authoritative CODEX-020/021 display results with no duplicated formula. Complete automated suite: **145/145 pass**, with syntax checks passing. Focused regressions cover removed print fields/columns, remaining calculations and UI inputs, totals, F/A cells, altitude, direction, both planned-return labels and unchanged fuel/mass results.
+
+Real headless Chrome print-media screenshots were visually inspected; generated PDFs were checked as one page for all four combinations of forward/reverse display and planned return false/true. Saved Candi-Avigon-OL gives **73.5 km / 30:54** forward and **73.5 km / 28:15** reverse. One-way fuel is **20.7 L — 14.5 kg**, available passenger weight **200.5 kg**; planned-return fuel is **28.1 L — 19.7 kg**, available passenger weight **195.3 kg**, identical on screen and print in either display direction. FTA/ATA, altitude and TOTAL remain visible with no VS placeholder. Native interactive Print Preview and a physical printer were not exercised. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-e3uMrY`. `test/manual-navigation-legs.cjs` reproduces these checks without saving route/profile edits and retains the existing long-route and negative-passenger-weight checks.
+
+Changed files: `index.html`, `css/style.css`, `js/app.js`, `test/routes.test.js`, `test/navigation-sheet.test.js`, `test/manual-navigation-legs.cjs`, `CODEX.md`.
+
+## CODEX-021 available passenger weight (2026-09-24)
+
+`calculateAvailablePassengerWeightKg()` in `js/fuel-plan.mjs` derives `AvailablePassengerWeightKg = maxTakeoffWeightKg - emptyWeightKg - fuelPlan.fuelMassKg`. It consumes the authoritative full-precision `fuelMassKg` object produced by CODEX-020 and rounds only the final screen/print text to one decimal place. It does not recalculate fuel.
+
+The toolbar and navigation-sheet header show **Poids disponible passagers** only when an aircraft is selected, both aircraft weights are valid, and CODEX-020 produced a complete fuel plan. Missing data hides the result without substituting zero. A real zero displays as `0.0 kg`; a negative value remains unclamped and uses danger styling. Changes to the aircraft, either weight, fuel inputs, planned-return option, route, performance or wind flow through the existing navigation recalculation. `reverseRoute` remains display-only for this calculation under CODEX-020 semantics.
+
+The value is derived and is never written to aircraft or route JSON. The source profile properties remain `emptyWeightKg` and `maxTakeoffWeightKg`; fuel mass remains `fuelPlan.fuelMassKg`.
+
+Verification: **144 automated tests pass**. The numerical regression verifies `525 - 310 - 29.4 = 185.6 kg` and separately uses an unrounded `29.37459 kg` fuel mass. UI coverage includes missing data, return planning, wind changes, live weight edits, zero, negative danger styling, print parity, and omission from both route and aircraft persistence. Real Chrome with 310 kg empty weight and 525 kg MTOW displayed **195.3 kg** on screen and in Print Preview from the full-precision 28.1 L / 19.7 kg displayed fuel plan; changing MTOW to 300 kg displayed and printed **-29.7 kg** in danger styling. Forward and return Print Preview images and PDFs are in `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-0uf3AV`.
+
+## CODEX-020 fuel requirement and planned return (2026-09-24)
+
+Routes add the optional Boolean `includeReturnFuel`, exposed as **Prévoir le retour** in the ROUTE panel. New saves always write its current state; old routes default to `false`. It is independent of `reverseRoute`: the fuel plan always defines outbound as the normal stored waypoint order and return as its reverse, regardless of the direction currently displayed.
+
+`js/fuel-plan.mjs` owns the display calculation. One-way departure fuel is `(outboundFuelL + fuelReserveL + taxiFuelReserveL) × 1.05`; planned-return fuel is `(outboundFuelL + returnFuelL + fuelReserveL + taxiFuelReserveL) × 1.05`. Mass is departure liters × 0.7 kg/L. Outbound and return fuel use their respective full-precision route hours multiplied by the current aircraft fuel flow. The browser builds normal and reversed waypoint snapshots, then reuses `updateWaypointGeography()` and `applyWindNavigation()` so wind-corrected return timing is solved independently rather than doubled or inferred from the display direction.
+
+The toolbar and navigation-sheet header display `Devis carburant : XX.X L — XX.X kg` only when the selected mode has complete timing, positive fuel flow, and both non-negative profile reserves. One-way mode never requires return timing. Planned-return mode hides both outputs if reverse navigation is unavailable. Changes to the checkbox, reserves, wind, performance, route geometry or aircraft selection recalculate through the existing navigation refresh.
+
+Verification: **142 automated tests pass**. Pure tests cover both formulas, asymmetric outbound/return hours, the 0.7 kg/L conversion, and mode-sensitive missing data. UI/API coverage checks `includeReturnFuel` validation, save/load, legacy false default, wind-dependent return timing, invariance under `reverseRoute`, immediate toggling, hidden incomplete results, and matching screen/print text. Real Chrome on saved Candi-Avigon-OL with 10 L reserve and 2 L taxi reserve produced **28.1 L — 19.7 kg** with return planned in both display directions; the same value appeared in the print header. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-3ACCx4`.
+
+## CODEX-019 optional aircraft mass and reserve data (2026-09-24)
+
+Version-1 aircraft profiles support four optional, unit-qualified numeric properties: `emptyWeightKg`, `fuelReserveL`, `taxiFuelReserveL` and `maxTakeoffWeightKg`. Each accepts any finite number greater than or equal to zero. Missing properties remain absent from normalized JSON and display as empty controls; explicit zero remains present and displays as zero. Existing profiles containing only name, registration, `speedKt` and `fuelConsumptionLph` remain valid without migration.
+
+The AIRCRAFT panel adds numeric `step="any"` controls with visible kg/L units. Saving includes only non-empty optional values. Loading or switching profiles replaces all four controls with that profile's values, and starting a new profile clears them. These properties are profile data only: no route snapshot, navigation, fuel, endurance, weight, warning or print calculation consumes them.
+
+Example persisted profile:
+
+```json
+{
+  "format": "MyNavAI-aircraft",
+  "version": 1,
+  "name": "Profile A",
+  "registration": "F-A",
+  "speedKt": 90,
+  "fuelConsumptionLph": 18,
+  "emptyWeightKg": 278.75,
+  "fuelReserveL": 12.5,
+  "taxiFuelReserveL": 0,
+  "maxTakeoffWeightKg": 472.5
+}
+```
+
+Verification: **138 automated tests pass**. Coverage includes all four values, decimal precision, explicit zero, disk persistence and API reload, profile switching, blank missing values, legacy schema compatibility, invalid negative/non-finite/type inputs, and unchanged TAS/fuel-flow selection behavior.
+
+## CODEX-018 final printed left-side layout (2026-09-24)
+
+### FTA / ATA handwriting cells
+
+Two separate print-only waypoint columns, **FTA** and **ATA**, follow ETE. Every waypoint row contains a small, light **F** or **A** identifier at the top-left and otherwise remains blank for handwriting. A dark table border separates the cells. Leg rows contain blank cells in both positions; no altitude, MEA or inferred leg data was added there. The existing CM/RV (7%), distance (4%) and ETE (4%) columns and their data generation are unchanged.
+
+FTA and ATA each use 3% of table width and the altitude column uses the remaining 5% of its former 11% allocation, so the boundary and every column to the right of altitude remain fixed. Altitude values retain the existing formatter and may wrap inside their own cell to prevent crossing the unchanged RV border. Waypoint handwriting cells have a 9mm minimum height, white background, dark borders and 6.5pt identifiers, leaving the rest available for pen input.
+
+Chrome print-media verification covered the saved six-waypoint route forward and reverse, plus a 60-waypoint seven-page A4 landscape fixture. Both directions contain separate FTA/ATA cells for every waypoint, left/top identifiers, visible dividers, blank corresponding leg cells and repeated headers on every page. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-OHcDkQ`.
+
+### Removed duplicate bearing columns
+
+The printed columns RV, CV and CM immediately after altitude were removed. `prepareNavigationSheet()` omits display snapshot indexes 3–5 when projecting waypoint rows; the underlying effective waypoint model, wind solution, reverse calculations and screen displays remain unchanged. CM and RV continue to appear together in each left-side leg row, while CV is intentionally absent from print. No empty placeholder columns remain.
+
+The later cleanup also removes printed **Branche**, **Cumul** and **Temps branche** columns and their actual colgroup cells. The surviving right-side print sequence is **VS | Passage | Carburant consommé**. Waypoint projection consumes the existing snapshot fields at indexes 6, 10 and 11, so their calculations and screen use remain unchanged while recovered width is available to the remaining table.
+
+After the final effective waypoint, a bold `navigationTotalRow` places **TOTAL**, the existing formatted route total distance, and the existing formatted route total time directly under CM/RV, DISTANCE and ETE. These values are `sheet.totalDistance` and `sheet.totalTime`, sourced from the already-calculated full-precision effective route totals; the print layer does not sum rounded leg strings. The saved route verifies 73.5 km / 30:54 forward and 73.5 km / 28:15 return. Chrome verified both directions and a seven-page landscape fixture: removed headings never recur, headers repeat, and TOTAL appears on the final page. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-lEECRQ`.
+
+The printed table's left 29% is now **# | CM/RV | DISTANCE (unit) | ETE | Altitude planifiée**. The old 15% waypoint area is split into 7% CM/RV, 4% distance and 4% ETE columns; the existing 3% number and 11% altitude widths are retained. Consequently every column to the right of altitude starts at the same position and retains its existing heading, width, value, border, alignment and styling.
+
+Each waypoint row contains its number, one centered name cell spanning the three navigation columns, and the existing formatted altitude/reference. All existing right-side cells are then emitted in their original order with their original display values. Each waypoint except the last is followed by a five-cell left-side leg row: blank number, CM/RV, numeric-only distance, individual ETE and blank altitude. It adds no cells to the right-side area. There are N waypoint rows and N-1 leg rows.
+
+`buildNavigationSheetWithUnits()` supplies display-only leg rows. The origin's existing `magneticHeading` and `trueTrack` provide CM then RV; the destination's existing `legDistance` supplies the distance in the selected unit, and its full-precision wind-corrected `legTimeHours` supplies ETE through the existing formatter. Reverse printing consumes the actual effective return model. No navigation, distance, wind, VS or timing calculation was added.
+
+Verification: all **135 automated tests pass**. Focused tests cover the exact header and selected unit, name colspan and centering, waypoint-only number/altitude, blank leg number/altitude, numeric-only distance, individual full-precision ETE, no final leg, normal/return values, unchanged right-side physical cell indexes and A4 landscape CSS. The isolated Chrome check loaded saved Candi-Avigon-OL read-only and visually matched the requested structure in both directions. Forward first leg is 056°/063°, 13.5, 05:42; return first leg is 247°/244°, 11.2, 04:18. A 60-point fixture prints across seven landscape A4 pages with repeating headers. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-CjJzSd`.
+
+Changed implementation files: `index.html`, `css/style.css`, `js/navigation-sheet.mjs`, `js/app.js`. Focused checks are in `test/navigation-sheet.test.js`, `test/routes.test.js` and `test/manual-navigation-legs.cjs`.
+
+## CODEX-015-FIX1 clarified departure rule / FIX2 resolution (2026-09-24)
+
+The user clarified that a timer starting at the first effective waypoint follows the departure when direction changes. The checkbox change handler reconstructs the previous effective order using the opposite of the checkbox's newly updated value. If the selected UUID was that order's first point, it selects the new effective first UUID before the existing navigation/timer recalculation. Otherwise it preserves the UUID. This is symmetric, updates the selector and SVG immediately, and saves the resulting UUID through existing persistence. Loading a route does not trigger this toggle rule. No timer mathematics, visual design, stored waypoint ordering, wind calculations, viewport or map printing changed.
+
+Final verification: **132/132 automated tests pass**, including actual checkbox-to-SVG coverage for departure and intermediate starts, exact forward restoration, reverse VS/geometry, and save/load of the automatically switched UUID. Real headless Chrome screenshots were visually inspected on the saved Candi-Avigon-OL route: **LFNG 31 ticks -> LFMV 27 ticks -> LFNG 31 ticks**, major labels through t=30 / t=25 / t=30. Garon Pistes retains its UUID and shows **18 -> 11 -> 18 ticks**. Files on disk were not overwritten by browser checks. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-Zz4N91` (departure) and `mynavai-map-print-Au9ojz` (intermediate) under the same temp directory.
+
+Printed Fv moyen remains complete and verified: full-precision total effective leg minutes / total effective distance, three decimals, header only. The Chrome wind scenario gives 0.687 min/NM forward, 0.675 min/NM return, and 0.365 min/km return with the same 28:29 physical time. Print preview retains ROUTE RETOUR and twelve columns; screenshot/PDF artifacts are under `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-gMX3sy`. Native interactive print dialog and physical printer were not exercised.
+
+### Original reproduction before the clarified rule
+
+Reproduced the reported disappearance in real Chrome with the existing saved `Candi-Avigon-OL.json`, without saving changes. Temporary instrumentation at the actual timer SVG renderer recorded normal: six effective points, start index 0, 31 generated events and 31 SVG ticks; reverse: six points, start index 5, zero events and zero SVG ticks; restoring normal: 31 events/ticks with identical coordinates. First/last normal canonical event positions were (1218.0669888102038, 1128.632218383008) and (1924.5003075461652, 767.2177998601014). The saved timer UUID identifies the original departure, which becomes the terminal effective point. Thus failure category A (no generated events) is caused by the selected terminal UUID, not an incorrect index lookup, SVG coordinates, missing redraw or later removal. Temporary app instrumentation was removed.
+
+On the same route, choosing the existing intermediate Garon Pistes UUID produces 18 / 11 / 18 actual SVG ticks through normal / reverse / normal toggles, with t=5/t=10 labels visible in both directions. Screenshots were inspected in Chrome. Artifacts are under `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-51joAP`; original failing scenario under `mynavai-map-print-9qKTkT` in the same temp directory.
+
+Added `test/manual-reverse-timer.cjs`, reusing the isolated Chrome lifecycle and loading this saved route read-only (set `TIMER_START_MODE=middle` for the intermediate UUID scenario). The initial investigation passed 130 tests but left production behavior unchanged pending clarification. The clarified rule and final results above supersede that state.
+
+## CODEX-015-FIX1 initial timer verification and printed Fv moyen (2026-09-24)
+
+Historical investigation below predates the clarified departure-following rule above; its strict UUID preservation interpretation is superseded for a timer starting at the effective departure.
+
+The printed navigation header now includes **Fv moyen**, calculated in `buildNavigationSheetWithUnits()` as the sum of full-precision effective inbound leg times in minutes divided by the sum of effective leg distances in the selected distance unit. It uses the complete route regardless of timer start, never rounded displayed VS. Three decimals match Fb precision; units are min/NM or min/km. Missing/invalid leg data and zero total distance display `--` with the unit. No waypoint column, persistence, wind mathematics, PDF rendering or print-layout rules changed.
+
+Investigation found the existing CODEX-015 timer pipeline already correctly generates and renders reverse marks using effective reversed geometry and return VS. The reproducible disappearing-mark case is a selected outbound departure UUID: after reversal that same UUID is the effective arrival, leaving no timed legs. Keeping this UUID and producing no marks is required by the requested start-waypoint semantics, so the calculation and rendering were deliberately preserved. Choose the original arrival UUID to time the complete return; an intermediate UUID times only the remaining effective legs. No general reverse-rendering defect was reproduced.
+
+Verification: the complete `npm.cmd test` suite passes **129/129** tests (six additional cases). Added coverage checks reverse-first/terminal UUID starts, forward restoration, opposite-direction SVG minor/major labels for 1/2/5-minute intervals, effective wind-corrected Fv, NM/km invariance of physical time, DM invariance, no-wind behavior, unavailable/zero-distance cases, full precision independent of rounded VS, and header-only placement. Existing return VS/geometry and UUID regressions remain passing.
+
+`node test/manual-navigation-fix.cjs` reuses the isolated Chrome setup of the map-print verification without modifying saved routes. Headless real Chrome was exercised and its screen/print screenshots visually inspected: with the same intermediate UUID, forward shows 14 ticks and return immediately shows 10, both including t=5/t=10. Wind 010 degrees / 15 kt gives forward Fv 0.687 min/NM (28:59) and return 0.675 min/NM (28:29). Print media shows the compact header value, unchanged twelve columns and ROUTE RETOUR. A PDF was generated. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-u9UHZG`. The native interactive print dialog and physical printer were not exercised.
+
+Updated on 2026-09-23 for CODEX-017 visible-map printing. The actual implementation is the source of truth. Reinspect relevant files before acting and update this document when important behavior or architecture changes.
+
+## CODEX-017 Imprimer la carte
+
+The ROUTE panel has a separate **Imprimer la carte** button beside navigation-sheet printing. It prints the right-hand viewer's currently visible rectangle, with no sidebar, toolbar, scrollbars or controls. It never centers, changes zoom, rewrites waypoints or changes route context. To print the whole route, use **Centrer sur la route** first; otherwise choose zoom/scroll manually. **Imprimer la navigation** and native parent-page printing retain the existing CODEX-014 navigation-sheet behavior.
+
+`js/map-print.mjs` owns the isolated print representation. After waiting for the existing renderer to become idle, it snapshots viewer/map geometry, current PDF filters, route-name/reverse state and the live SVG overlay. The crop origin is `viewer.getBoundingClientRect().left/top + viewer.clientLeft/clientTop - map.getBoundingClientRect().left/top`; width/height are `viewer.clientWidth/clientHeight`. These are displayed-map coordinates, already incorporating scroll and excluding borders/scrollbars. No tile bounds, overscan or tile canvas pixels are used. The viewport aspect ratio is retained, including white space outside chart bounds when the map is smaller than the viewer.
+
+A dedicated canvas renders the original PDF page through PDF.js at `zoom * outputScale`, translated by `(-cropLeft * outputScale, -cropTop * outputScale)`. The same current display-stream `operationsFilter` callback is passed unchanged, retaining all CODEX-001/CODEX-009 family/subgroup semantics. Printing refuses to proceed before initial PDF analysis is available rather than silently using an unfiltered chart. The output is independent of the screen tile and does not recolor the PDF.
+
+The SVG layer is cloned, with computed font, stroke, timer and visibility styling made explicit. Only the clone uses black navigation fills/strokes, with white text/marker halos for readability. Its viewBox uses the same crop origin and output scale as the PDF, so canonical scale-1 positions align through the existing zoom conversion. The cloned SVG is rasterized onto the PDF canvas; screen DOM/colors are untouched. This includes the current effective return-route line and UUID-based timer marks/major labels, as well as other currently visible overlays. There is no new timer or navigation calculation.
+
+An isolated, offscreen same-origin iframe contains only a compact `NAVIGATION — <current route name>` header and the composed map image. Reverse mode adds **ROUTE RETOUR**. The title uses `textContent`, with **Route sans nom** for an empty name. Print is A4 landscape with 12 mm margins. The image fits a maximum 273 × 170 mm map area at 300 dpi (at most 3225 × 2008 pixels), preserving aspect ratio and centered beneath the header. Pixel rounding is less than one output pixel. Images/fonts finish decoding before the iframe prints; `afterprint` removes it. The live map and navigation-sheet print styles are not changed.
+
+Verification: `npm.cmd test` passes all 123 tests, including five new crop/zoom/pan, border/scrollbar, aspect/DPI, overlay-color isolation, PDF-filter forwarding/composition and print-separation tests. `node test/manual-map-print.cjs` provides a reproducible Chrome-assisted visual check using a temporary browser profile and in-memory route, without saving route files. On 2026-09-23, Chrome print-media previews and generated PDF pages were visually inspected at 100% and 156% zoom with arbitrary pan, reverse-route timer labels, and PDF raster images disabled in the second case. Both PDFs contain exactly one landscape A4 page (approximately 842 × 595 points), matching the viewport crop with aligned black overlays and preserved PDF colors. Browser assertions verify unchanged scroll, zoom and screen SVG after composition. The native interactive print dialog and physical printer were not exercised; these remain recommended user checks. Preview/PDF artifacts for this run are in the OS temporary directory `mynavai-map-print-4Zrb2A`.
+
+## CODEX-016 navigation context saved with routes
+
+Version-1 route JSON adds optional `selectedAircraftId`, `speedUnit` (`kt` or `km/h`) and `distanceUnit` (`NM` or `km`). Aircraft IDs use the existing stable profile filename, including `.json`; profile updates/renames retain that identifier. The route references the profile rather than embedding its name, registration or complete performance document. The existing route `speedKt` and `fuelConsumptionLph` fields remain backward-compatible manual/no-profile fallbacks. A successfully resolved profile is authoritative: its current on-disk TAS and fuel flow override those fallback fields. Route saves take TAS directly from full-precision `canonicalSpeedKt`, not the rounded display input. Aircraft profile persistence itself is unchanged.
+
+Loading first fetches the route and resolves a saved profile before replacing active state. It then installs waypoints, selects the resolved aircraft through shared `applyAircraftProfile()`, restores speed/distance selectors, restores wind/DM/timer/reverse state, synchronizes displayed controls once, recalculates navigation once, refreshes the view and performs existing CODEX-004 auto-centering. Display units never reinterpret canonical knots, NM distances or L/h; wind and navigation use full precision. Print uses the resulting active context through its unchanged calculations.
+
+Missing new properties preserve the current/default aircraft and unit selections. A saved profile returning 404 keeps the current aircraft and performance, loads all other route settings, and shows a non-blocking Route-panel warning. With no current aircraft, existing route speed/fuel fallback fields are used. No fake profile is created and no legacy files are migrated. New saves explicitly write `selectedAircraftId: null` when no profile is selected; loading that explicit state clears selection and restores the manual fallback values. Other profile lookup failures (for example HTTP 503) are reported without partially replacing the active route/context. Unit enums and profile ID syntax are validated; an absent profile file does not make a route invalid.
+
+Verification: `npm.cmd test` passes all 118 tests, including five new CODEX-016 tests. Coverage includes all four speed/distance unit combinations, A-to-B-to-A profile selection, current profile changes overriding route fallbacks, exact saved canonical TAS, unchanged wind and distances, wind/DM/timer/reverse persistence, one recalculation before centering, legacy and missing-profile behavior, explicit no-profile state, invalid context fields, and failure atomicity. Browser verification is recommended for aircraft/unit selector restoration, the missing-profile warning and auto-centering.
+
+## CODEX-015 Route inverse / return route
+
+The ROUTE panel's **Route inverse** checkbox (`reverseRoute`) switches traversal direction without reversing the authoritative `waypoints` array. `effectiveRouteOrder()` in `js/waypoint-order.mjs` returns a separate array: normal mode retains existing waypoint references and normal calculation behavior; return mode uses reversed shallow copies so return-derived fields cannot overwrite the normal waypoint data. UUID, name, canonical coordinates, altitude/reference and other waypoint metadata remain attached to their point. `returnWaypoints` is a derived snapshot rebuilt by every `calculateNavigation()` call, never persisted. `getEffectiveWaypoints()` supplies the active calculated order to waypoint cards, route polyline, timer controls/geometry and print. Unchecking immediately recalculates the original order. Centering continues to use the same canonical points; their bounds do not depend on traversal order.
+
+The entire existing calculation pipeline runs in effective order: geographic positions and outbound initial bearings, inbound PDF distances, wind triangle, CV/CM/VS, inbound leg times, cumulative times and fuel, and totals. Reciprocal bearings are calculated from reversed geometry, not obtained by simply adding 180° to old bearings. Wind correction is solved again, not sign-flipped. METEO FROM direction and canonical wind speed do not change. DM keeps its sign and value, with `CM = normalize360(CV - DM)`. The final effective waypoint has no outbound leg. Wind, TAS, DM, units, edits and loading all use the same recalculation flow.
+
+Timer selection remains UUID-based: a surviving selected start remains T+0 in either direction, with no marks before that point. Timer choices follow effective order, return markers use recalculated return VS, and rendering uses the same effective leg indices as marker generation. If the start is removed, the first effective waypoint becomes the fallback. A selected effective arrival produces no marks.
+
+Insertion choices follow the effective route. In return mode, **Avant X** inserts after X in the authoritative array, and **À la fin de la route** inserts at its beginning; existing points are never reordered. Editing/deletion still resolve the displayed UUID against the authoritative array. The existing position-only `moveWaypointPosition()` helper is unchanged: callers resolve the underlying point by UUID and recalculate. This version has no active waypoint pointer-drag handler; CODEX-015 does not introduce one.
+
+Saved version-1 routes now include Boolean `reverseRoute` when saved by the UI, alongside the unchanged normal/original waypoint array. The API validates the optional Boolean and rejects other types. Existing documents may omit it and load unchecked (`false`); no legacy route files are rewritten automatically. Return-derived values are excluded from storage just like normal-derived values. Loading restores direction before calculation and retains timer UUID selection.
+
+Printing uses the active effective route and adds a bold bordered **ROUTE RETOUR** header only in reverse mode. CODEX-014 A4 landscape, columns, altitude/reference formatting and shared FROM-text/TO-arrow wind indicator are preserved. Native printing and the print button refresh the direction and calculations.
+
+Verification: `npm.cmd test` passes all 113 tests (eight added for CODEX-015). Automated coverage includes normal/reverse order, frozen source preservation, repeated toggles, reciprocal geometry and wind calculations, unchanged DM, reversed distance/time/fuel, altitude attachment, timer UUID/VS/geometry, insertion, actual sidebar editing by UUID, position-helper updates, unit changes, empty/single/impossible routes, disk/UI persistence and legacy loading, centering inputs, and normal/return printing with the existing wind indicator. Browser verification is still recommended for checkbox layout, insertion/editing in return view, timer appearance and multi-page print preview with the return banner.
+
+## CODEX-014 A4 landscape navigation-sheet printing
+
+The existing `@page { size: A4 landscape; }` and 12 mm margins are retained. Print-only styles use the full available width, white backgrounds and dark text, preserve all twelve navigation columns (including altitude and its vertical reference), keep numeric cells unwrapped, repeat table headers and avoid splitting waypoint rows. The table remains in normal document flow for multi-page routes. Route headings avoid a page break immediately after them. Normal screen layout and dark theme are unchanged.
+
+The printed header now contains the compact wind text and north-pointing SVG arrow used by CODEX-013. `formatWindIndicator()` in `js/navigation-sheet.mjs` shares formatting and `renderWindIndicator()` shares DOM rendering between screen and print. Both use the existing METEO direction and `canonicalWindSpeedKt`, plus the current selected speed unit; no new wind state is introduced. Text is meteorological FROM, rounded and padded to three digits; arrow rotation is normalized FROM + 180 (TO). FROM 010° / 15 kt shows 010° 15 kt with the arrow at 190°. Speed uses the same whole-number display conversion as the toolbar (15 kt becomes 28 km/h). Zero wind displays CALME with no visible arrow. Native printing and the print button refresh the snapshot. Navigation mathematics, persistence and PDF rendering are unchanged.
+
+Verification: `npm.cmd test` passes all 105 tests. Automated coverage checks cardinal arrows, 010° → 190°, live unit changes, calm wind, 100 printed waypoint rows with all twelve columns and altitude/reference preserved, and unchanged navigation values before/after preparing print. Real-browser print preview still needs visual verification of A4 landscape paper size, long-route pagination, repeated headers and absence of clipping.
+
+## CODEX-013 top-bar wind indicator
+
+The permanent, display-only `windIndicator` appears next to the zoom readout in the existing toolbar, without a new panel or editable control. Its text shows the meteorological wind FROM direction, rounded to whole degrees, wrapped and padded to three digits, followed by whole-number speed in the existing selected speed unit (kt or km/h). The thin 24 × 24 SVG arrow points in the direction the wind blows TO, not FROM. Its unrotated path points north/up; SVG positive rotation is clockwise because screen y increases downward. The group rotates around (12,12) by `(FROM + 180) % 360`. FROM 010° therefore displays `010°  15 kt` for a 15 kt wind, with the arrow toward 190°, ten degrees west of south. FROM 000/090/180/270 points south/west/north/east respectively.
+
+`updateWindIndicator()` reads the existing METEO `windDirection.value`, `canonicalWindSpeedKt`, and existing `speedUnit.value`, converting speed with `speedFromKt()`. No separate wind state exists. The view refreshes at startup and through the existing `calculateNavigation()` flow, including wind edits, speed-unit switching and route loading. It never writes to METEO controls or canonical state. Zero speed displays CALME and hides the arrow; invalid values display Vent — with the arrow hidden. The tooltip and accessible label explain FROM text versus TO arrow. Styling uses CODEX-010 text colors, a thin 1.5-pixel stroke and compact 13-pixel text. Wind triangles, CV/CM/VS, timer markers, route geometry and persistence are unchanged.
+
+Verification: all 104 automated tests pass and app JavaScript syntax checks pass. New DOM-handler tests cover all five requested directions, SVG clockwise screen orientation, FROM text, speed edits, unit conversions, startup/calm behavior and invalid values. Existing regression coverage passes. No manual real-browser visual check was performed.
+
+## CODEX-012 cumulative route timer markers
+
+ROUTE owns the compact Repères temps controls: Off (default), 1, 2 or 5 minutes and Départ chrono. The start selector follows authoritative waypoint-array order and uses IDs, with numbered names to distinguish duplicates. A missing/deleted selection falls back to the first remaining waypoint; an empty route disables the selector. Selecting arrival or a single point produces no marks.
+
+`js/route-time-markers.mjs` separates pure calculation and display geometry from the DOM. Timing begins conceptually at T+0 at the selected waypoint; only positive interval events are displayed. Each leg duration is the existing full-precision inbound `legDistance` divided by CODEX-008 outbound `groundSpeedKt`, converted to minutes. This intentionally avoids global cumulative time, which can be unavailable because of an impossible leg before the selected start. No wind triangle is duplicated or changed. Timing remains cumulative across waypoints, and linear fractions interpolate canonical PDF x/y without modifying the route. The first invalid timed leg stops generation. Zero-duration legs are safely skipped. A single increasing event counter assigns exact waypoint events once to the incoming leg, snapping within 1e-9 minutes of its end.
+
+`calculateNavigation()` refreshes configuration, selector choices and derived marker data and redraws the overlay, covering speed/wind, calibration and route edits. Off skips marker generation. `drawOverlay()` draws route, timer ticks/labels, then waypoint symbols/names and calibration. Every interval still generates a marker. Presentation groups markers in fives continuously from the selected start, without restarting at waypoints: minor marks 1–4 have 10-pixel ticks, the normal 1.5-pixel stroke and no text; every fifth mark is a major mark with a double-length 20-pixel tick, a slightly thicker 2-pixel stroke and a bold 12-pixel `t=<elapsed minutes>` label with a pale halo. Intervals 1/2/5 therefore label t=5,t=10,t=15 / t=10,t=20,t=30 / t=25,t=50,t=75 respectively. No t=0 label is drawn. Ticks use normalized perpendicular vectors. Labels sit 18 display pixels from the tick center, vertically centered and anchored to extend away from the tick, preferring below/left away from existing top-right waypoint labels. Waypoint symbols and names remain drawn above timer marks. Zero-length geometry produces no tick. Zoom multiplies canonical positions only; screen-sized ticks and text match the existing SVG/viewBox convention. This minor/major convention changes presentation only, with timing, start selection, VS, marker positions, route geometry, persistence and waypoint behavior unchanged. PDF tile origins, overscan, scroll and content filters never enter marker calculations or persistence. No PDF bitmap/filter code changed.
+
+Version-1 JSON adds optional `timerIntervalMinutes` (0/1/2/5), `timerStartWaypointId` (waypoint ID or null) and waypoint `id`. New saves retain waypoint IDs, so duplicate names and route reloads preserve the selected start. The server validates unique bounded IDs, supported intervals and referenced membership. Legacy routes without these fields still load with fresh IDs and timers Off. Only configuration and IDs are saved: generated marker positions, event labels, VS and other derived values are omitted.
+
+This checkout has no active CODEX-007 pointer-drag handler; the existing position-only helper is unchanged. Marker calculation runs with navigation recalculation, never in a new pointermove listener. Any future drag commit should use that existing navigation recalculation path. Altitude/reference data and calculations remain untouched. No live stopwatch, GPS, aircraft position, alarms or ETA clock is implemented. Landscape printing was not changed.
+
+Verification: the complete automated suite passes (102 tests), including cumulative and delayed starts, boundary tolerance, different VS, wind changes, Off/arrival/empty/single cases, deletion fallback, zoom geometry, disk/UI timer round-trip, legacy loading and existing regressions. SVG rendering tests for each interval verify every tick, cumulative t= labels only at sequence numbers divisible by five, double-length major ticks at multiple zoom levels, label offsets and outward anchors, and uninterrupted cumulative timing across waypoint boundaries. Tests use isolated temporary route files. No manual real-browser visual checks were performed for CODEX-012; label readability on dense chart areas remains to be checked interactively.
+
+## Mandatory development rules
+
+1. Always inspect the existing implementation before modifying it.
+2. Preserve working functionality unless the requested change explicitly requires changing it.
+3. Prefer small, targeted changes over unnecessary rewrites or refactoring.
+4. Never silently change map calibration or navigation mathematics. Do not change the calibration model unless specifically requested.
+5. Waypoint geometry must remain independent of display zoom.
+6. Canonical distances are expressed in nautical miles (NM); user-visible distances may be displayed in NM or km.
+7. Canonical aircraft speed is expressed and persisted in knots (kt); the UI may display kt or km/h.
+8. Altitudes are expressed in feet (ft).
+9. Before adding a dependency, explain why it is necessary. Prefer the existing stack or browser/Node built-in capabilities when practical.
+10. Keep the application simple. This is currently a local navigation-planning tool, not a large web platform.
+11. Do not introduce cloud services, databases, frameworks, authentication, Docker, or external infrastructure unless specifically requested.
+12. When modifying code, state exactly which files were changed.
+13. After modifications, check for obvious JavaScript/HTML errors and report what was tested.
+14. Do not delete existing functionality merely because it appears unused without asking first.
+15. Keep CODEX.md updated when an architectural decision or important project behavior changes.
+
+## Purpose and architecture
+
+MyNavAI is a local, French-language aeronautical navigation planner. It displays a PDF chart, lets the user place named waypoints with altitudes, connects them in array order, and calculates leg distances, wind-corrected headings and ground speeds, cumulative distances, elapsed passage times, fuel, total distance, and total flight time from aircraft TAS plus global wind. Optional four-point geographic calibration adds derived waypoint latitude/longitude and outbound initial true bearing.
+
+The application is a static HTML page with CSS and a browser application module and an isolated geographic-math module. PDF.js renders into a canvas. An absolutely positioned SVG draws route lines, waypoint labels, and calibration geometry. A minimal local Node.js server serves the application and a route API. Each route is stored as a JSON file under `nav/saved-routes/`. Browser localStorage is read only for explicit legacy migration. There is no framework, build pipeline, database, cloud service, or account integration.
+
+## Actual workspace structure
+
+```text
+C:\MyNacAI\
+  CODEX.md                              This permanent context document
+  index.html                            Page, route/import controls, waypoint dialog
+  server.js                             Node static server, route API, fixed calibration API
+  Start-MyNavAI.bat                      Starts Node, waits 500 ms, opens localhost:3000
+  css/
+    style.css                           Layout and visual styles
+  js/
+    app.js                              UI, PDF distance/time calculations, route handlers
+    geography.mjs                       Coordinate conversion, affine fit, bearings, validation
+    navigation-sheet.mjs                Units, fuel calculation and printable display snapshot
+    waypoint-altitude.mjs               Vertical-reference validation and shared altitude formatting
+    wind-navigation.mjs                 Wind triangle, magnetic heading and per-leg timing
+    sidebar-domains.mjs                 Presentation-only domain switching
+    pdf-content-filter.mjs              PDF.js OPS family classification and diagnostics
+    viewport-render.mjs                 Visible-region, zoom-anchor and tile-coordinate helpers
+    waypoint-order.mjs                  Effective route order and UUID-based insertion in either direction
+  maps/
+    marseille-2026.pdf                   Three-page chart PDF
+    marseille-2026.calibration.json      Separate calibration data
+  lib/                                  Empty at inspection
+  nav/
+    aircraft/                           Individual aircraft profile JSON files, created by server
+    saved-routes/                       Individual route JSON files; initially empty
+  test/
+    routes.test.js                      Built-in Node HTTP/disk/client-handler tests
+    geography.test.js                   Geographic math, calibration API and dialog tests
+    navigation-sheet.test.js            Fuel calculations and printable waypoint data tests
+    wind-navigation.test.js             Wind vectors, magnetic headings, timing and fuel tests
+    sidebar-domains.test.js             Domain defaults, ownership and state-neutral switching
+    pdf-content-filter.test.js           Family filtering and actual page-3 operator-count tests
+    viewport.test.js                    Route bounds, zoom-to-fit, scrolling and zoom-control tests
+    waypoint-order.test.js              Insertion positions, recalculation and tiled-click tests
+  package.json                          npm metadata and dependency declaration
+  package-lock.json                     Lockfile v3, exact dependency resolutions
+  node_modules/                         Installed third-party assets
+    .package-lock.json                  npm installation metadata
+    pdfjs-dist/                         PDF.js 6.3.289
+    @napi-rs/
+      canvas/                           Optional Node canvas dependency, 1.0.9
+      canvas-win32-x64-msvc/             Installed native canvas binding, 1.0.9
+```
+
+The complete directory tree was enumerated, including dependencies. All project-owned text files were read. Dependency manifests/lockfiles and PDF.js documentation were inspected; generated third-party code, fonts, WASM, and native binaries are installed assets, not project source modules. PDF.js includes `build`, `legacy`, `web`, `types`, `cmaps`, `iccs`, `image_decoders`, `standard_fonts`, `wasm`, documentation/license files, its package manifest, and `webpack.mjs`.
+
+No `.git` directory, AGENTS.md, or README was found. `lib` remains empty. `nav/saved-routes` is created automatically by the server and contains user data, not application code. The test suite creates isolated temporary directories and does not modify real saved routes. The manifest declares `directories.lib = "lib"`, but the app does not import it.
+
+## Dependencies and application startup
+
+- Only direct npm dependency: `pdfjs-dist: ^6.3.289`. Installed and locked version: `6.3.289`.
+- No devDependencies. PDF.js optionally depends on `@napi-rs/canvas: ^1.0.0`; installed canvas and Windows x64 binding are `1.0.9`. The lockfile lists optional bindings for other platforms, which are not all installed.
+- Installed PDF.js declares Node `>=22.13.0 || >=24`. Node observed during inspection was `v24.18.0`. The application UI runs in the browser.
+- Package metadata: name `mynacai`, version `1.0.0`, license `ISC`, type `commonjs`. HTML explicitly loads `js/app.js` as a browser ES module; CommonJS is not its browser execution mode.
+- `main: "server.js"`. `npm start` runs `node server.js`; `npm test` runs `node --test test/*.test.js`. No dependency was added or updated, and the lockfile was unchanged.
+
+Start with `Start-MyNavAI.bat` or run `node server.js` / `npm start` from the project root. In Windows PowerShell environments that block `npm.ps1`, use `npm.cmd start` and `npm.cmd test`. Open **http://localhost:3000**.
+
+The batch file changes directory to its own location (`%~dp0`), starts a minimized server command window, waits approximately 500 ms with PowerShell, and opens the browser. It no longer invokes `npx serve`. Ctrl+C in the server window stops the server. Stop any old server on port 3000 before starting this one; the Node server reports an occupied port. The 500 ms delay is fixed, not a readiness check, so a slow start may require refreshing the browser.
+
+The Node server binds to `127.0.0.1:3000`. It serves an explicit allowlist: the page, CSS, app/geography modules, chart, calibration JSON, and the PDF.js module/worker. It serves appropriate JavaScript MIME types and supports GET/HEAD for static files. It streams the PDF as a full response; byte-range serving is not implemented. PDF.js successfully loaded the actual PDF through this server in verification.
+
+Direct `file://` loading and generic static servers cannot provide file persistence: route controls require this server's API. No package installation is needed for the new server, which uses Node built-in modules only; the existing installed PDF.js remains required.
+
+Use a modern browser supporting ES modules, workers, canvas, SVG, native `<dialog>`, localStorage, and `crypto.randomUUID()`. Localhost provides an appropriate secure context for UUID generation.
+
+The module imports `../node_modules/pdfjs-dist/build/pdf.mjs`. Its `GlobalWorkerOptions.workerSrc` is `../node_modules/pdfjs-dist/build/pdf.worker.mjs`. Chart and calibration URLs are `/maps/marseille-2026.pdf` and `/maps/marseille-2026.calibration.json`; root-relative URLs mean hosting beneath an arbitrary URL subdirectory requires path adjustments.
+
+## CODEX-009 desktop UI architecture
+
+Below the 48 px toolbar, `#workspace` is a horizontal flex layout with three parts: a permanent 100 px `#domainSelector`, a 310 px independently scrolling `#contextPanel`, and the flexible `#viewer` map consuming all remaining width and height. The map is always mounted and visible. Context switching only changes each `.domainPanel` element's `hidden` property plus selector classes/ARIA state; it does not call PDF rendering, navigation calculation, centering, zoom or scrolling functions. ROUTE is always selected on startup. The selection is session-only presentation state and is not persisted.
+
+The selector has exactly three `.domainButton` controls: ROUTE, AIRCRAFT and METEO. `js/sidebar-domains.mjs` owns the small presentation helper and validates unknown domains back to ROUTE. The contextual panel is structurally ready to become collapsible later, but CODEX-009 keeps it permanently visible.
+
+Control ownership is:
+
+- **ROUTE:** route files/name/import/print, DM, distance/time/fuel totals, calibration, waypoint actions/list and navigation results.
+- **AIRCRAFT:** aircraft profile identity/selection, distance and speed display units, TAS, Fb and fuel consumption. Future compass calibration belongs here but is not implemented.
+- **METEO:** the existing wind FROM direction and wind speed. No other meteorological sources or fields are implemented.
+
+These are the original control nodes, not copies. There remains one selected aircraft, TAS, fuel-flow value, wind direction, canonical wind speed, DM, route array and waypoint array. Navigation combines all three ownership domains:
+
+```text
+ROUTE + AIRCRAFT + METEO
+            |
+            v
+   navigation calculations
+```
+
+## MyNavAI Visual Design System
+
+CODEX-010 is implemented entirely in `css/style.css`; it does not alter HTML structure or application behavior. Future UI work must reuse the centralized `:root` variables instead of introducing arbitrary colors:
+
+- Surfaces: `--bg-app: #09090d`, `--bg-sidebar: #0d0d12`, `--bg-panel: #111116`, `--bg-group: #15151b`, `--bg-control: #18181f`, `--bg-control-hover: #202029`.
+- Borders: `--border: #30303a` and `--border-subtle: #24242c`.
+- Text: `--text-primary: #f3f3f5`, `--text-secondary: #a5a5b0`, `--text-muted: #777783`.
+- Selection/action: `--accent: #7657e8`, `--accent-hover: #896cff`, plus restrained transparent `--accent-soft` and `--accent-focus` variants.
+- Semantics: `--success: #65e89a`, `--warning: #f0dc58`, `--danger: #ef6b73`, with violet reserved for selection and primary actions.
+- Radius scale: `--radius-control: 6px` and `--radius-panel: 9px`.
+
+The typography remains Arial with hierarchy from size, weight, spacing and the three text colors; no font dependency was added. Labels/helper text are secondary or muted, while route totals and navigation values retain high contrast and tabular numerals where practical. Primary buttons use violet; ordinary actions use dark bordered controls; destructive actions use restrained red; disabled controls use reduced opacity. Inputs/selects use dark control surfaces, visible borders, muted placeholders and a violet two-pixel `:focus-visible` outline plus soft focus ring. Checkboxes use the violet native accent.
+
+The domain selector uses a soft violet selected background, violet border and narrow inset indicator rather than the former yellow fill. Panels, waypoint cards, totals, PDF filter menu and dialogs follow the charcoal surface hierarchy with subtle borders and small radii. Dialog backdrops darken the application without changing its state. The context panel retains a visible thin dark scrollbar.
+
+The aeronautical chart is visually neutral: `#mapContainer` and `#pdfCanvas` remain white, with `filter: none` and `opacity: 1`. Do not apply theme filters, inversion, hue/brightness changes or opacity to PDF content. Route/waypoint/calibration overlay colors are unchanged. Print media explicitly uses a white navigation sheet, black text, light color scheme and white table cells; dark application chrome is excluded from printing.
+
+## Important DOM IDs
+
+| IDs | Purpose |
+| --- | --- |
+| `toolbar` | Top toolbar, 48 px high |
+| `zoomOut`, `zoomIn`, `zoomReset` | Zoom down/up and reset to 100% |
+| `centerRoute` | Center/fit the current route in the map viewport |
+| `pdfDisplayFilters`, `pdfFilterImages`, `pdfFilterVectors`, `pdfFilterText`, `pdfFilterOther` | Experimental page-3 PDF master-family menu; all enabled by default |
+| `pdfSubImageTiles`, `pdfSubImageLarge` | Image subgroups: small raster tiles and large raster objects |
+| `pdfSubVectorNeutral`, `pdfSubVectorBlue`, `pdfSubVectorRed`, `pdfSubVectorGreen`, `pdfSubVectorOther` | Vector subgroups by effective fill/stroke color family |
+| `pdfSubTextNeutral`, `pdfSubTextBlueGreen`, `pdfSubTextWarm` | Text subgroups by effective fill-color family |
+| `calibrateBtn` | Start four-click calibration with a coordinate dialog after each click |
+| `calibrationInfo`, `calibrationMessage` | Geographic availability, fit residual, pending/save/error messages |
+| `saveCalibration`, `cancelCalibration` | Explicit save to the fixed JSON file; cancel a draft |
+| `calibrationDialog`, `calibrationForm`, `calibrationPointTitle`, `calibrationPointError` | Per-control coordinate entry and validation |
+| `latitudeDegrees`, `latitudeMinutes`, `latitudeHemisphere` | Latitude degrees/minutes and N/S |
+| `longitudeDegrees`, `longitudeMinutes`, `longitudeHemisphere` | Longitude degrees/minutes and E/W |
+| `cancelCalibrationPoint` | Cancel the whole draft, retaining the active calibration |
+| `zoomIndicator`, `status` | Zoom display and progress/action/error text |
+| `workspace` | Horizontal selector/context/map layout beneath the toolbar |
+| `domainSelector`, `.domainButton` | Permanent 100 px ROUTE/AIRCRAFT/METEO selector; ROUTE defaults selected |
+| `contextPanel`, `.domainPanel` | Independently scrolling 310 px contextual area with one visible panel |
+| `routePanel`, `aircraftPanel`, `meteoPanel` | Domain-owned control containers |
+| `routeManager`, `routeName` | Route controls and name input, maxlength 50 |
+| `saveRoute`, `savedRoutes`, `loadRoute`, `deleteRoute` | Save, select, load, and delete project JSON route files |
+| `routeStorageStatus` | Persistent route/API errors and invalid-file warnings |
+| `importBrowserRoutes`, `importRouteFile`, `migrationStatus` | Explicit legacy-browser import, JSON-file import, and import results |
+| `addWaypoint`, `addInstructions`, `waypointList` | Arm creation, instructions, generated waypoint cards |
+| `viewer` | Scrollable chart area |
+| `mapContainer` | Relative-positioned canvas/SVG wrapper sized by JavaScript |
+| `pdfCanvas`, `waypointOverlay` | PDF canvas and SVG layer; SVG has `pointer-events: none` |
+| `aircraftPanel`, `aircraftSpeed` | AIRCRAFT context and displayed TAS input, default 90 kt |
+| `distanceUnit`, `speedUnit`, `speedUnitLabel` | Independent NM/km distance and kt/km/h speed display selection and dynamic speed suffix |
+| `baseFactor`, `baseFactorUnit`, `baseFactorError` | Editable Fb and dynamic min/NM or min/km unit/validation message |
+| `windDirection`, `windSpeed`, `windSpeedUnitLabel`, `windError` | Global true FROM direction, canonical/display wind speed, suffix and validation |
+| `magneticDeclination`, `magneticDeclinationError` | ROUTE-owned global DM and validation; positive East and negative West |
+| `totalDistance`, `totalTime` | Route totals |
+| `waypointDialog`, `waypointForm` | Modal waypoint creation form |
+| `waypointName` | Required name, maxlength 20; default WP plus next array position |
+| `waypointAltitude`, `waypointAltitudeReference` | Optional numeric planned level and QNH/QFE/FL/AMSL/ASFC selector; new points default only the selector to QNH |
+| `waypointAltitudeError` | Waypoint altitude/reference validation message |
+| `waypointInsertion`, `waypointInsertionError` | Append/before-target choice and stale-target error |
+| `cancelWaypoint` | Explicit cancellation and pending-state cleanup |
+
+Generated cards use `.waypointItem`, `.waypointTitle`, `.waypointAltitude`, `.waypointDistance`, `.waypointTiming`, `.editWaypoint`, and `.deleteWaypoint`. Edit/delete buttons carry waypoint IDs in `data-id`. CSS uses fixed selector/context widths and a flexible map; there is no dedicated tablet breakpoint yet.
+
+## JavaScript state and functions
+
+Browser UI and navigation logic are in `js/app.js`, using module-scoped state and direct DOM event listeners. `js/geography.mjs` isolates the geographic transform/conversions, bearing/distance formulas, and shared calibration validation. `server.js` owns disk persistence, route validation, and HTTP serving. Node loads the synchronous ES module using the installed Node 24 runtime (also supported by the existing Node 22.13+ dependency requirement).
+
+| State/constants | Meaning |
+| --- | --- |
+| `PDF_URL`, `CALIBRATION_URL`, `MAP_PAGE` | Fixed asset paths and page 3 |
+| `pdfPage` | Loaded PDF.js page, initially null |
+| `zoom` | Initially 1; `MIN_ZOOM = 0.50`, `MAX_ZOOM = 5.00`, `ZOOM_FACTOR = 1.25` |
+| `rendering` | Prevents overlapping renders and zoom changes during rendering |
+| `canonicalSpeedKt` | Full-precision active aircraft TAS in knots; independent of the selected display unit |
+| `canonicalWindSpeedKt` | Full-precision global wind speed in knots; independent of the selected display unit |
+| `waypoints` | Ordered in-memory route |
+| `addWaypointMode`, `pendingPoint` | Creation mode and selected scale-1 coordinates |
+| `calibrationMode`, `calibrationStep` | Manual calibration mode and next point index |
+| `calibrationPoints`, `calibrationNames` | Ordered point objects and names `["A", "B", "C", "D"]` |
+| `calibrationVerticalNM` | Initially `DEFAULT_CALIBRATION_VERTICAL_NM = 30`; accepts positive JSON override |
+| `nmPerPdfUnit` | Current local distance scale, initially null |
+| `geographicTransform`, `calibrationDocument` | Active fitted geographic transform (or null) and serializable calibration |
+| `calibrationDraft`, `pendingCalibrationPoint` | Uncommitted controls; current clicked position awaiting coordinates |
+| `calibrationDirty`, `calibrationSaving` | Unsaved completed calibration and in-flight save |
+| `LEGACY_ROUTE_STORAGE_KEY` | `mynavai.routes.v1`, read only by explicit migration |
+| `routeBusy` | Disables route controls while an asynchronous API/import action runs |
+
+Startup calls `routeAction(() => updateSavedRouteList())` and `loadMap()` independently; API errors remain in the route panel even if map loading updates toolbar status. No saved route is opened automatically. Every call to `calculateNavigation()` first refreshes derived geography via `updateWaypointGeography()` and then runs the original PDF distance/time mathematics. `loadMap()` loads the PDF with progress messages, obtains page 3, awaits `loadCalibration()`, recalculates navigation/list if calibration loading reports success, and awaits `renderMap()`. Its outer catch logs failures and sets a console-directed error message.
+
+`renderMap()` gets the full logical PDF viewport at current zoom and uses it to size `mapContainer` and the full-page SVG viewBox. The bitmap canvas is only a translated tile covering the visible `viewer` region plus overscan; see **CODEX-001 rendering architecture** below. It updates zoom/status and redraws the SVG, catches rendering errors, and resets `rendering` in `finally`.
+
+`drawOverlay()` clears SVG and calls `drawRoute()`, `drawWaypoints()`, and `drawCalibration()`. The route is a red polyline. Red waypoint circles have name/altitude labels. Blue calibration markers and a dashed polygon remain displayed after calibration. Geometry is multiplied by zoom; marker radii, font sizes, and stroke widths remain in display units.
+
+The add button disables calibration mode and arms a canvas click. Clicking stores `pendingPoint`, retains the existing default name `WP${waypoints.length + 1}`, dynamically populates the insertion selector, and opens the modal. Form submission appends by default or inserts immediately before the selected waypoint UUID, then clears creation state, closes the dialog, recalculates, and refreshes overlay/list. The explicit cancel button clears creation state. `updateWaypointList()` rebuilds cards and attaches edit/delete handlers. Editing changes the name and planned altitude/reference on the same object and does not change its UUID, x/y, array position or geometry. Deletion filters `waypoints` by ID and recalculates/redraws. Aircraft speed input recalculates navigation and cards immediately.
+
+## CODEX-002 waypoint insertion
+
+The waypoint array remains the sole authoritative normal route order. `js/waypoint-order.mjs` exports `APPEND_WAYPOINT` (the empty select value), `waypointInsertionChoices()` and `insertWaypoint()`. CODEX-015 adds `effectiveRouteOrder()` and direction-aware insertion as documented above; no per-waypoint order indices are stored.
+
+Each time the waypoint dialog opens, `populateWaypointInsertion()` rebuilds `waypointInsertion` from the current array. The first/default choice is **À la fin de la route**. Each following choice is **Avant <name>** in current route order, but its value is the existing waypoint UUID, so duplicate names are unambiguous. Opening the dialog always resets to append. Inserting in the middle does not rename existing waypoints and does not change the original default-name rule.
+
+On submit, `insertWaypoint()` resolves the selected UUID against the current array at that moment. Empty selection uses the original `push`; a found UUID uses `splice(index, 0, waypoint)`. If the target has disappeared, the array is left unchanged, the dialog remains open, choices are refreshed, and `waypointInsertionError` asks the user to choose again. A stale numeric index is never stored.
+
+After a successful insertion, the existing `calculateNavigation()`, `drawOverlay()` and `updateWaypointList()` calls run exactly as for the former append-only flow. Route SVG order, cards, legs, cumulative NM, passage times, fuel, geography, outbound true tracks, totals and print order therefore all derive from the modified array. Persistence already serializes that array order and adds no insertion property. CODEX-001 tile-local clicks still pass through `canvasPointToPdf()` before insertion; x/y remain scale-1 PDF.js viewport coordinates.
+
+## Route viewport centering
+
+**Centrer sur la route** (`centerRoute`) sits directly after 100% in the existing zoom toolbar. It invokes `centerRouteViewport()` in `js/app.js`. This changes only `zoom` and the `viewer` scroll offsets and uses the existing `renderMap()`. No waypoint geometry, navigation calculations, calibration or saved data is modified.
+
+`routeViewportFit()` reads all current waypoint PDF x/y values, finds minX/maxX/minY/maxY, and pads each horizontal side by `(maxX-minX)*0.10` and each vertical side by `(maxY-minY)*0.10`. Desired dimensions equal 1.2 times the route dimensions. Zoom is the smaller of `viewer.clientWidth / paddedWidth` and `viewer.clientHeight / paddedHeight`, clamped to the existing 0.50–5.00 range. These viewport dimensions exclude sidebars and scrollbars; `#viewer` has min-width: 0 so it can shrink within the flex layout. A single point or coincident points use 100%; a zero-sized axis imposes no fit constraint. Short routes cannot exceed 500%.
+
+The handler waits for rendering, remeasures the viewer, and reduces zoom once more if newly introduced scrollbars require it. `routeViewportScroll()` centers the padded bounds using `centerX*zoom - clientWidth/2` and `centerY*zoom - clientHeight/2`, clamped between zero and the rendered canvas size minus the visible viewport size. It is independent of previous zoom/scroll. Existing manual zoom controls continue normally. Empty routes, unavailable PDF and zero-sized viewports safely do nothing; a request made during rendering waits for the active and queued render work to finish.
+
+After an explicit saved-route load succeeds, the handler establishes the waypoint array, restores speed/fuel, recalculates navigation, refreshes the list/overlay, and then calls this same `centerRouteViewport()` path with map-readiness waiting enabled. It awaits the startup map promise and any active or queued PDF render, so the resulting scroll position triggers the normal CODEX-001 visible-tile update without an arbitrary timeout. A failed load never reaches centering. Waypoint creation, insertion, deletion and navigation-input changes do not call it. The manual button remains available and uses the same function.
+
+Limits: full visibility plus the requested margins is mathematically impossible when the required fit zoom is below the existing 50% minimum. That limit is preserved and the UI asks the user to enlarge the window. Near PDF edges, exact centering and all four margins may be constrained by valid scroll bounds; no outside-map scrolling or artificial map padding is added. Bounds cover waypoint positions and connecting lines, not text-label extents. Reclick after resizing the window; this is a one-shot viewport action. Browser visual verification remains outstanding; geometry and event behavior are tested with DOM stubs.
+
+## CODEX-001 rendering architecture
+
+The previous renderer allocated the whole scaled page as one canvas. The scale-1 page is about 2863 × 1871 pixels; at 500% this meant roughly 14315 × 9355, around 134 million bitmap pixels, for every zoom render. CODEX-001 keeps the full logical chart dimensions for scrolling and SVG positioning but limits the PDF bitmap to the current visible area plus overscan.
+
+`js/viewport-render.mjs` contains pure display helpers:
+
+- `calculateRenderRegion()` expands the visible `viewer` rectangle by 50% of the viewer width/height on every side, then clips it to the scaled page. Away from page edges this produces a tile approximately twice the viewer width by twice its height, independent of zoom.
+- `regionContainsViewport()` decides whether scrolling remains inside the current completed tile.
+- `zoomCenterPosition()` preserves the scale-1 PDF position at the center of the viewer across manual zoom changes and clamps scroll to valid page bounds.
+- `canvasPointToPdf()` adds the tile's scaled origin to a canvas-local click, then divides by zoom. Canonical waypoint/calibration x/y therefore remain PDF.js scale-1 viewport coordinates.
+
+`mapContainer` remains the full scaled page and supplies scroll extent. `waypointOverlay` also remains full-sized and continues to draw route, waypoint, label and calibration coordinates as `PDF coordinate × zoom`. `pdfCanvas` is now absolutely positioned at the tile's `left/top`; its bitmap dimensions equal only the tile width/height. PDF.js still receives the normal full-page viewport at the selected zoom, plus render transform `[1, 0, 0, 1, -tile.left, -tile.top]`, so the requested chart portion lands at canvas origin without changing chart geometry or stored coordinates.
+
+The `viewer` scroll listener waits 100 ms after the visible rectangle leaves the completed tile before rendering a replacement. Scrolling within the overscan requires no PDF render. Scroll events during a render are rechecked afterward; one pending render is retained instead of starting overlapping PDF.js jobs. Resize uses the same coverage check. Areas newly exposed beyond the tile can briefly show the map's white background during a rapid/large scroll until the debounce/render completes.
+
+Manual zoom remains limited to 50%–500% and now preserves the approximate visual center. Route centering supplies its route center directly to the renderer, then retains its existing final scroll clamp. The canvas, logical page and SVG all use the same zoom. Saved routes, calibration, navigation/fuel math and geographic conversion do not depend on the tile and are unchanged. The new browser module is included in the server's explicit static allowlist; there is no new package dependency.
+
+## CODEX-006 experimental PDF content-family filters
+
+Page 3 has no usable PDF Optional Content Group/layer structure: PDF.js 6.3.289 returns an optional-content configuration without groups or ordering. **Affichage PDF** therefore filters rendering-operation families, not true PDF layers. Images, Vecteurs, Textes and Autres all default enabled. With all enabled, `operationsFilter` is `null`, preserving the original PDF.js render path exactly.
+
+`js/pdf-content-filter.mjs` classifies exported `pdfjsLib.OPS` identifiers by name; it does not hard-code numeric opcodes. The exact configured families for PDF.js 6.3.289 are:
+
+- **Images:** `paintImageMaskXObject`, `paintImageMaskXObjectGroup`, `paintImageXObject`, `paintInlineImageXObject`, `paintInlineImageXObjectGroup`, `paintImageXObjectRepeat`, `paintImageMaskXObjectRepeat`, `paintSolidColorImageMask`.
+- **Vecteurs:** `moveTo`, `lineTo`, `curveTo`, `curveTo2`, `curveTo3`, `closePath`, `rectangle`, `stroke`, `closeStroke`, `fill`, `eoFill`, `fillStroke`, `eoFillStroke`, `closeFillStroke`, `closeEOFillStroke`, `rawFillPath`, plus `constructPath` except when it completes a pending `clip`/`eoClip` operation.
+- **Textes:** visible glyph-paint operations `showText`, `showSpacedText`, `nextLineShowText`, `nextLineSetSpacingShowText`. Text setup/matrix/font operations remain support so later state stays valid.
+- **Autres:** `shadingFill` and legacy/generic `paintXObject`. Neither occurs in this page-3 display stream.
+
+Every operation not listed as independently visible is always retained as graphics-state/support machinery. On this page that includes `dependency`, `save`, `restore`, `transform`, `clip`, `setGState`, fill/stroke colors, line width/cap/join/dash, `beginText`, `endText`, `setFont`, character/word spacing, text matrices/moves and leading moves. The `constructPath` immediately following a pending clip is also retained, preventing image/vector/text clipping from breaking when visible vectors are disabled. Form/group, marked-content, annotation and compatibility begin/end operations would likewise remain balanced if encountered.
+
+PDF.js exposes only an operation index to `operationsFilter(index)`. Its public `page.getOperatorList()` is an expanded analysis stream whose indexes differ from the compact display stream used by `page.render()`. For this PDF, the public list has 299,804 operations while the display list has 161,375. The implementation therefore captures and caches the exact display operator-list object from the first unfiltered PDF.js 6.3.289 render task, then derives filter indexes from it. This uses the render task's underscored internal operator-list reference and is intentionally version-specific technical debt; revalidate it before upgrading PDF.js.
+
+Page-3 display-stream counts are: 161,375 total; 5,840 image; 46,738 visible vector; 5,471 visible text; 0 other-visible; 103,326 support/state. The public expanded list has the same visible-family counts and 241,755 support operations, totaling 299,804. Actual operations present are `paintImageXObject` for every image, `constructPath` for vector/clip paths, and `showText` for visible text. The console helper `await window.MyNavAIPdfDiagnostics.summarizePage3()` explicitly prints and returns the cached display summary; normal use produces no diagnostic logging.
+
+Changing a checkbox invalidates and rerenders only the current CODEX-001 tile. It retains logical full-page dimensions, zoom, scroll position, tile origin and the separate SVG overlay. A toggle during rendering queues one follow-up render. It never recenters or changes waypoint/calibration/navigation state. If a user toggles before the first render finishes, the initial unfiltered render seeds the exact operator list and a filtered follow-up is queued.
+
+Direct 50% local renders of the actual page found: Images-only shows shaded relief, terrain and raster base cartography; Vectors-only shows dense airspace boundaries, symbols, colored fills and other linework; Text-only shows aerodrome/frequency/place/airspace labels; Other-only is blank. No obvious operational airspace overlay was seen baked into the image-only result, although raster base cartography itself contains geographic/terrain information. Airspace boundaries are primarily vector and their labels are primarily PDF text. Browser visual checks at normal working zoom remain required, especially an all-enabled comparison with the original and mixed Images+Vectors without text.
+
+### CODEX-006B subgroups
+
+The four master switches remain authoritative. A disabled master suppresses every child subgroup in that family and disables their controls without changing their checked values; re-enabling the master restores the previous child selection. All ten child switches default enabled and are session-only. The all-enabled configuration still passes no `operationsFilter`. No filter state enters route, aircraft or calibration JSON.
+
+The image split is structural: **Fond raster principal** contains 5,828 image paints whose decoded width and height are both at most 64 pixels; **Raster secondaire** contains 12 larger image paints. Page 3 uses 5,520 64 x 64 tiles plus edge tiles in the first group. The second group consists of twelve images approximately 1,491/1,492 x 1,058/1,059/1,420. Dimensions come from PDF.js page image objects after the initial unfiltered render. An unresolved image conservatively falls into the large group.
+
+Vector and text classification simulates the display stream's `save`/`restore`, current fill/stroke RGB colors and line width. A stroked path uses the effective stroke color; a filled path uses the fill color. Text uses the effective fill color at its glyph-paint operation. The current page uses direct RGB color operators; re-audit classification if the PDF or PDF.js version introduces color spaces, patterns or color-changing extended graphics states. Line widths and exact colors are included in diagnostics, but line width does not determine a subgroup.
+
+The five vector subgroups and current display-stream counts are:
+
+- **Noir / gris** (29,280): `#141413`, `#2c2e35`, `#595b61`, `#65676c`, `#6f7176`, `#707276`, `#7a7c80`, `#85878b`, `#9b9ca0`, `#b0b1b3`, `#d8d9da`, `#f5f5f6`, `#ffffff`.
+- **Bleu / cyan** (7,122): `#0089cf`, `#00a5e2`, `#0065b7`, `#0074c0`, `#034eaa`, `#288acc`, `#74b9e3`, `#9ce3f3`, `#a8e8fb`, `#abceeb`.
+- **Magenta / rouge** (3,147): `#a243a2`, `#ad44a2`, `#f4dae6`, `#f5dce9`, `#ff2e17`, `#ff2e37`, `#ff2e3e`, `#ff7d24`, `#ffbfaa`.
+- **Vert** (6,510): `#005828`, `#005d29`, `#00ab4f`, `#36b64b`, `#afe1c3`, `#dff2e1`.
+- **Autres vecteurs** (679): every other effective vector color, currently chiefly yellow/orange/brown styles.
+
+The three text subgroups are **Texte noir / gris** (2,450: `#2c2e35`, `#595b61`, `#6f7176`, `#b0b1b3`, `#ffffff`), **Texte bleu / vert** (2,607: `#005d29`, `#0065b7`, `#0089cf`, `#034eaa`) and **Texte rouge / brun** (414: all remaining effective text colors). These finite sets reflect the inspected page-3 stream rather than general PDF semantics.
+
+`analyzePdfOperatorList()` performs this stateful classification once on the cached compact display list. `createPdfOperationsFilter()` combines master and subgroup state while always retaining support/state operations. `await window.MyNavAIPdfDiagnostics.summarizePage3()` returns both family and subgroup summaries and prints subgroup counts plus observed colors, line widths, image dimensions and fonts. Normal operation remains silent.
+
+Isolated local page renders showed the small tiles as the land relief/base raster and the twelve large images as coastal/sea raster overlays. Neutral vectors contain dense general linework and gray fills; blue/cyan contains extensive hydrographic and aeronautical-looking boundaries/symbols; magenta/red contains red/magenta boundaries and symbols; green combines green terrain-like shapes with green linework; the residual group contains sparse yellow/orange/brown features. Text color groups likewise contain mixed label roles. Consequently, controlled airspace, restricted areas and altitude-related labels are only partly separable by these controls; color is not a reliable semantic tag, and associated boundaries and labels can be split between vector and text subgroups. These controls are diagnostic visualization aids, not an authoritative aeronautical layer model.
+
+## Calibration and coordinate architecture
+
+The app's "PDF coordinates" are **PDF.js viewport coordinates at scale 1**, using the displayed chart's top-left origin with y increasing downward. They are not native PDF user-space coordinates. Geographic coordinates, when available, are derived through the separate local transform described below. Preserve this existing convention for calibration and route compatibility.
+
+Map clicks calculate `(event.clientX - rect.left) / zoom` and `(event.clientY - rect.top) / zoom`. Drawing uses stored x/y multiplied by zoom. Navigation uses unscaled x/y only. Installed PDF.js confirmed three PDF pages; page 3 has scale-1 viewport 2863 x 1871, rotation 0, and native view `[0, 0, 2863, 1871]`.
+
+The current calibration file contains user-saved geographic controls (`local-affine-v1`): A (665.6, 1274.368; 43.5, 3.5), B (661.504, 644.096; 44, 3.5), C (1570.816, 632.832; 44, 4.5), D (1583.104, 1262.08; 43.5, 4.5). Each tuple is PDF x/y followed by latitude/longitude. The fuel/print implementation did not change this file. Always inspect it again because calibration is editable user data. The following is the original scale-only compatibility example, now used as a fixed test fixture:
+
+```json
+{
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "calibrationType": "latitude-scale",
+  "latitudeSpanDegrees": 0.5,
+  "verticalDistanceNM": 30,
+  "points": {
+    "A": { "x": 208, "y": 1277 },
+    "B": { "x": 207, "y": 645 },
+    "C": { "x": 661, "y": 644 },
+    "D": { "x": 664, "y": 1275 }
+  }
+}
+```
+
+A is bottom left, B top left, C top right, and D bottom right. AB and DC each represent 0.5 degree latitude, or 30 NM. `calculateCalibrationScale()` uses:
+
+```text
+leftSide = hypot(B.x - A.x, B.y - A.y)
+rightSide = hypot(C.x - D.x, C.y - D.y)
+averageVertical = (leftSide + rightSide) / 2
+nmPerPdfUnit = calibrationVerticalNM / averageVertical
+```
+
+The original example's scale is approximately `0.047505640245541735 NM/unit`; the current saved controls give approximately `0.04763215483885623 NM/unit`. This is one uniform local planar distance scale, separate from the geographic transformation. Horizontal sides do not separately calibrate longitude. Do not change this model unless specifically requested.
+
+`loadCalibration()` still fetches the same static JSON URL with `cache: "no-store"`. Shared `parseCalibration()` checks the map/page, finite bounded PDF coordinates, positive vertical distance/latitude span, and nonzero vertical sides. It returns a normalized document, ordered controls, optional transform, and geographic warning. Missing geographic fields give a null transform without affecting scale. Incomplete/invalid geography gives a warning and disables only geographic features on load; strict server saves reject it. The existing `calculateCalibrationScale()` formula is unchanged.
+
+### Extended calibration schema and coordinate entry
+
+All existing required data remains: `map`, `page`, `calibrationType: "latitude-scale"`, `latitudeSpanDegrees`, `verticalDistanceNM`, and A/B/C/D x/y. Each control may additionally contain numeric `latitude` and `longitude` in signed decimal degrees. All four complete pairs are needed for geography. Valid geographic saves add `geographicTransform: "local-affine-v1"`; the primary distance calibration remains latitude-scale. No transform coefficients are persisted: they are reconstructed from the controls. Unknown extra properties are not written.
+
+Latitude is positive north/negative south; longitude positive east/negative west. UI entry uses separate integer degrees, decimal minutes, and hemisphere fields. Decimal minutes accept a point or comma with explicit parsing (no locale-dependent parseFloat). Latitude degrees are 0–90, longitude 0–180, minutes are 0 <= M < 60, and minutes must be zero at 90/180 degrees. No real coordinate defaults are prefilled. Waypoint display rounds total milli-minutes before splitting into degrees/minutes, so 59.9996 minutes carries correctly. Latitude uses two degree digits, longitude three, and minutes three decimal places.
+
+### Inspected geometry and chosen transformation
+
+The existing controls have AB = 632.000791, DC = 631.007131, BC = 454.001101, AD = 456.004386 PDF units: a nearly rectangular but slightly skewed quadrilateral. Its footprint is small relative to the 2863 x 1871 chart. No geographic coordinates or complete Lambert parameters were available in the calibration file. Do not infer geographic coordinates from these PDF values.
+
+The chosen first implementation is a **centered, normalized, least-squares affine fit using all four controls**, in a local equirectangular east/north coordinate plane:
+
+1. Unwrap control longitudes around the first control; compute mean latitude phi0 and unwrapped longitude lambda0.
+2. Represent known geography by east = (lambda - lambda0) * cos(phi0), north = phi - phi0, in angular units.
+3. Center PDF coordinates at their four-point mean and normalize by the greatest control radius to reduce conditioning problems.
+4. Fit east = a*u + b*v and north = c*u + d*v by solving the centered 2x2 normal equations over **all four** controls. Centering supplies the affine intercepts.
+5. Convert fitted east/north back to decimal latitude and wrapped longitude. PDF x/y remain canonical.
+
+`buildLocalGeoTransform()` and `pdfToGeographic()` isolate this design so a proper Lambert inverse can replace it later. Affine fitting accommodates local rotation, shear, and unequal axis scales: PDF vertical is never presumed to be True North. This is a least-squares fit, **not exact four-corner interpolation** for non-affine input. The UI reports maximum and RMS control residuals in NM; even zero residual does not establish accuracy elsewhere.
+
+This is not a full Lambert conformal conic inverse. LCC needs projection parameters such as standard parallels, central meridian, origin and ellipsoid; see the [PROJ LCC reference](https://proj.org/en/stable/operations/projections/lcc.html). No such parameters or datum are assumed as the chart's actual definition. Affine fitting cannot reproduce varying Lambert grid convergence/curvature over the whole chart.
+
+Both PDF and geographic controls must form ordered, convex, noncollapsed quadrilaterals. Degenerate/ill-conditioned fits are rejected. Calibration is limited to 10-degree latitude/longitude spans and mean latitude below 85 degrees in magnitude. Predicted coordinates beyond 10 degrees from the control center or at/outside a pole are unavailable. Points outside the PDF control polygon are still calculated but explicitly labelled **Hors zone de contrôle — extrapolation**. Accuracy generally worsens away from the controls. Three displayed decimal minutes are a formatting choice, not an accuracy claim.
+
+### True track and geographic validation distance
+
+`updateWaypointGeography()` recalculates each waypoint's `latitude`, `longitude`, `geographicExtrapolated`, `trueTrack`, and `geographicLegDistance` from x/y and the active transform. It does not reorder waypoints or change their chart positions. Geographic leg distance remains validation data for the leg arriving at a waypoint; `trueTrack` has the outbound ownership defined below.
+
+### CODEX-003 outbound true-track ownership
+
+`trueTrack` consistently means the **outbound initial spherical great-circle bearing from this waypoint to the next waypoint**, clockwise from geographic True North. For each index `i < waypoints.length - 1`, `trueTrack[i] = initialTrueBearing(waypoints[i], waypoints[i + 1])`; the final waypoint always has `null`. Empty and one-waypoint routes have no track. Adding a following waypoint gives the former final waypoint a track; deleting the final waypoint clears the new final waypoint's track. Insertion naturally recalculates both adjacent outbound tracks through the existing full-route recalculation.
+
+The bearing remains true, not magnetic; it is not a PDF line angle and not a constant heading along a great circle. The existing `initialTrueBearing()` formula is unchanged. In radians:
+
+```text
+east  = sin(deltaLongitude) * cos(latitude2)
+north = cos(latitude1)*sin(latitude2)
+        - sin(latitude1)*cos(latitude2)*cos(deltaLongitude)
+bearing = normalizeDegrees(atan2(east, north))   // [0, 360)
+```
+
+Rounded display applies modulo 360 again, so 359.8 degrees becomes `000°T`, not 360. French label: **Route vraie**. The last waypoint, a waypoint without a following waypoint, coincident/antipodal pairs, a polar origin, or unavailable geographic positions have no bearing and display a dash. This is a spherical approximation, not an ellipsoidal geodesic solution.
+
+`geographicDistanceNM()` uses haversine and mean spherical Earth radius 6,371,008.8 m / 1852. It is used for validation/residuals only. See the original [spherical bearing and haversine formulas](https://www.movable-type.co.uk/scripts/latlong.html). Displayed legs, cumulative distance, totals and passage times continue using the existing calibrated PDF scale. No great-circle distance has replaced that method.
+
+### Manual workflow and narrowly scoped persistence
+
+1. Wait for the chart, then click the existing **Calibration** toolbar button.
+2. Click A bottom left. Enter its exact latitude degrees/minutes/N-S and longitude degrees/minutes/E-W, then **Valider ce point**.
+3. Repeat B top left, C top right, D bottom right. Inputs are blank for each new control; no coordinates are invented.
+4. After D validates, the complete geographic/scale calibration is applied in memory and all waypoint fields are recalculated. Review the residual and coordinate/track displays.
+5. Click **Enregistrer la calibration** in the sidebar to persist it. Until successful save, the panel explicitly says it is not saved. Reload then uses the persisted control points.
+
+Draft controls are separate from the active calibration. Cancel button or Escape cancels the entire draft and preserves the old active calibration. Starting a new draft also preserves a previously completed unsaved calibration until replaced by a valid set. Validation errors keep the coordinate dialog open. Save errors leave the completed calibration active and allow retry. JSON is also logged to the console for inspection.
+
+The new API is fixed, not a generic file-writing facility:
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/calibration` | Read and strictly validate the fixed calibration JSON |
+| `PUT /api/calibration` | Validate request body as a calibration document and atomically replace only `maps/marseille-2026.calibration.json`; returns `{saved: "maps/marseille-2026.calibration.json"}` |
+
+No browser-supplied filename/path is used. The same local Host/Origin restrictions, 1 MiB body limit, path/link checks and JSON error responses apply. Partial/nonfinite/out-of-range coordinates, invalid map/page or scale, nonconvex/degenerate geographic controls are rejected with 422; old scale-only documents remain accepted. The API writes an exclusive temporary file beside the fixed target, flushes it and renames it. Other calibration paths are 404 and DELETE is 405. The static loader intentionally tolerates invalid geography by retaining usable scale; the API validates strictly before accepting writes. Tests save synthetic geography only in temporary fixture workspaces, never in the real map file.
+
+## Waypoint structure and navigation mathematics
+
+```js
+{
+  id: "UUID",                 // persisted when present; generated for legacy routes
+  name: "WP1",                // trimmed on creation
+  altitude: 2500,              // planned numeric value, or null when unspecified
+  altitudeReference: "QNH",    // QNH, QFE, FL, AMSL or ASFC; null only for legacy unknown-reference data
+  x: 208, y: 1277,             // scale-1 viewport coordinates
+  legDistance: null,           // derived NM
+  cumulativeDistance: null,    // derived NM
+  time: "--:--",              // derived elapsed passage time
+  latitude: null, longitude: null, // derived decimal degrees
+  trueTrack: null,             // outbound initial bearing to next waypoint, degrees True
+  geographicExtrapolated: false,
+  geographicLegDistance: null // validation-only great-circle NM
+}
+```
+
+Array order is the authoritative normal route order; CODEX-015 can traverse its effective reverse without reordering it. Creation, altitude/name editing, insertion and deletion exist. The current implementation has no active pointer-drag handler or general reorder interface; `moveWaypointPosition()` is a position-only helper that preserves altitude/reference for future drag integration.
+
+## CODEX-011 waypoint altitude and vertical reference
+
+Every new waypoint stores separate `altitude` and `altitudeReference` properties. Supported references are exactly `QNH`, `QFE`, `FL`, `AMSL`, and `ASFC`. The numeric field is optional and accepts any finite number; no arbitrary operational altitude ceiling is applied. A new waypoint starts with a blank altitude and QNH selected, so no physical altitude is silently assigned.
+
+`js/waypoint-altitude.mjs` is the shared validator/formatter used by the route list, map labels and printable navigation snapshot. QNH/QFE/AMSL/ASFC display as `value ft REFERENCE`; FL stores the flight-level number and displays with at least three digits (`65` -> `FL065`, `115` -> `FL115`). A missing numeric value or an unknown legacy reference displays `—`. No pressure, temperature, terrain, standard-atmosphere or vertical-reference conversion is performed. Altitude remains descriptive and has no effect on route geometry, RV/CV/CM/VS, distance, time or fuel.
+
+Route waypoint JSON now stores `{ name, altitude, altitudeReference, x, y }`. Existing version-1 files containing `altitudeFt` remain accepted. Their numeric value is retained, `altitudeReference` becomes `null`, and the UI displays `—` because assigning QNH, QFE, AMSL or another reference would invent meaning. Newly saved data always uses the structured fields; derived display strings are never persisted.
+
+Route saves write a temporary file in `nav/saved-routes`, flush it, and atomically rename it to the final JSON filename. Unexpected server errors are logged with the HTTP method and URL while the API continues returning a generic JSON HTTP 500 response. The running server process must have write permission to the project directory; a server started inside a read-restricted automation sandbox can serve files but fail route writes with `EPERM`.
+
+`calculateNavigation()` measures adjacent legs with `hypot(dx, dy) * nmPerPdfUnit` and accumulates unrounded values. The first waypoint always gets zero leg/cumulative distance and `+00:00`. Subsequent values are unavailable without a truthy calibration scale. Altitude does not affect distance or timing. CODEX-008 changed elapsed time to use the ground speed calculated independently for each leg, as documented below.
+
+Elapsed passage values are relative times from the first waypoint, not clock ETAs. `formatFlightTime()` rounds to whole seconds and returns `+MM:SS` below one hour, then `+H:MM:SS`. Total time removes the plus sign. Distances display one decimal place. With calibration and at least one waypoint, totals show accumulated distance/time; otherwise they show placeholders. An invalid or unachievable leg leaves its and subsequent cumulative times unavailable, except the first waypoint's fixed `+00:00`.
+
+## CODEX-005 distance/speed units and base factor
+
+Navigation geometry and calculation units remain unchanged: waypoint leg/cumulative distances are canonical NM, `nmPerPdfUnit` remains NM per scale-1 PDF unit, and `canonicalSpeedKt` is the active full-precision aircraft TAS in knots. Per-leg time and fuel use wind-derived VS; neither displayed kilometres nor the rounded Fb field participates in those calculations.
+
+`distanceUnit` and `speedUnit` are independent display preferences, defaulting to `NM` and `kt`. CODEX-016 persists them with routes, but not aircraft profiles; legacy routes retain current selectors. Distance display converts with exactly `km = NM * 1.852` in waypoint cards, route totals, and the print table/header. Speed display converts with exactly `km/h = kt * 1.852`. Switching speed units converts from `canonicalSpeedKt`, never from the previously rounded input, so repeated switching does not accumulate conversion drift. Loading converts canonical TAS for the restored/current UI unit.
+
+Fb is minutes per unit of the selected speed representation: `Fb = 60 / displayedSpeed`. It uses `min/NM` for kt and `min/km` for km/h. Editing speed updates Fb to three displayed decimals while retaining the unrounded canonical speed. Editing a finite positive Fb computes full-precision displayed speed as `60 / Fb`, then converts that value to canonical knots. Invalid/nonpositive Fb leaves the last valid speed/navigation state intact and reports a validation error; it never introduces Infinity or NaN. Fb is derived and is not persisted.
+
+`js/navigation-sheet.mjs` owns the exact 1.852 conversions, Fb helpers, compact editable-number formatting, and unit-aware print snapshot wrapper. The printed header includes speed and Fb with their selected units. Its leg/cumulative column headings and values use the selected distance unit. Fuel remains L/h and consumed liters; planned altitude uses the shared vertical-reference formatter, and route true-track behavior is unchanged.
+
+## Aircraft consumed fuel and printable navigation
+
+`fuelConsumption` is the numeric L/h input beside the TAS input. It starts blank: no aircraft-specific rate is assumed. `fuelConsumptionError` shows validation; a valid rate is a finite number strictly greater than zero. `totalFuel` displays consumed fuel, and each `.waypointFuel` card displays cumulative consumption, rounded to one decimal L. There is no onboard, remaining, usable or reserve fuel, and no endurance calculation.
+
+`js/navigation-sheet.mjs` exports `isValidFuelConsumption`, `formatFuelLiters`, `updateFuelConsumption` and `buildNavigationSheet`. It is explicitly served by the Node static allowlist; the server shares its rate validator. `calculateNavigation()` calls the fuel helper after the existing distance/time calculations. Each waypoint gains derived `legTimeHours`, `cumulativeTimeHours`, `legFuelLiters` and `cumulativeFuelLiters`:
+
+```text
+legTimeHours = legDistance / previousWaypoint.groundSpeedKt
+cumulativeTimeHours = sum(all available legTimeHours)
+legFuelLiters = legTimeHours * fuelConsumptionLph
+cumulativeFuelLiters = cumulativeTimeHours * fuelConsumptionLph
+```
+
+Calculations use unrounded distances/time. The first waypoint always has zero consumed fuel. Invalid/missing speed, rate or distance makes later fuel unavailable rather than retaining stale values. The last waypoint supplies total fuel. Input events, route loading and all existing navigation recalculations update fuel immediately; geometry and geographic formulas are unchanged.
+
+Version 1 route JSON accepts optional numeric `fuelConsumptionLph` alongside `speedKt`. Supplied values must be finite and > 0; numeric strings and null are rejected. New UI saves require a valid rate and include it. Legacy files/imports without the field remain valid. With no selected aircraft, loading one clears consumption to blank, with unavailable fuel shown as `-- L` (except departure 0.0 L); CODEX-016 retains aircraft performance when a profile is active. There is no invented fallback rate. No derived time or fuel fields are persisted. Existing API endpoints and format/version identifiers are unchanged.
+
+`printNavigation` (**Imprimer la navigation**) refreshes the sheet with `prepareNavigationSheet()` and invokes `window.print()`. `beforeprint` refreshes it for native browser printing too. `navigationPrintSheet` is hidden on screen and is the only visible body section under `@media print`. IDs `printRouteName`, `printSpeed`, `printWindText`, `printMagneticDeclination`, `printConsumption`, `printDistance`, `printTime`, `printFuel`, `printWaypointRows` and `printNavigationNote` receive text safely via `textContent`. `printWind` contains the shared wind text and rotated SVG arrow.
+
+The header contains MyNavAI, route name, TAS, Fb, wind, DM, consumption and totals. The twelve-column table preserves waypoint order: number, name, altitude, outbound RV/CV/CM/VS, inbound leg/cumulative distance, inbound leg time, passage and cumulative consumed fuel. The final row has dashes for every outbound value. The first row may have outbound values, while its inbound leg distance/time remain dashes; cumulative distance is 0.0, passage +00:00 and fuel 0.0. Distances/fuel use one decimal; unavailable values use a dash. The note identifies extrapolated geography when applicable.
+
+CSS requests A4 landscape with 12 mm margins, compact 9 pt table text, a full-width fixed-layout table, repeating table headers and no row splitting. Numeric/navigation cells avoid unnecessary wrapping; waypoint names may wrap when needed. App/calibration controls, map, dialogs and sidebars are excluded, and print remains explicitly white with black text. No PDF library or dependency was added. Browser/printer settings can override page sizing, margins and page headers; pagination and visual legibility still need a real-browser print-preview check, especially for long names and unusually long routes.
+
+## CODEX-008 wind and magnetic navigation
+
+The aircraft profile and route field `speedKt` is now explicitly TAS in canonical knots. `aircraftSpeed` is labeled **Vitesse vraie (TAS)**. Selecting an aircraft supplies this TAS and its existing fuel flow. CODEX-005 `speedUnit` converts displayed TAS, wind speed and per-leg VS with exactly `1 kt = 1.852 km/h`; `canonicalSpeedKt` and `canonicalWindSpeedKt` retain full-precision knots. Fb remains `60 / displayed TAS` and is not redefined as a per-leg factor.
+
+Global inputs are `windDirection` (meteorological direction the wind comes **FROM**, true degrees in `[0,360)`), `windSpeed` (nonnegative, displayed in the selected speed unit, canonical knots), and `magneticDeclination` (DM from -180° to +180°). DM uses **East positive, West negative**. Thus `CM = normalize360(CV - DM)`. DM changes only CM.
+
+Outbound leg data belongs to its originating waypoint. RV (`trueTrack`) is the desired geographic track over the ground; CV (`trueHeading`) is the aircraft's true heading through the air; CM (`magneticHeading`) is CV corrected by DM; VS (`groundSpeedKt`) is the resulting speed along RV. The final waypoint has no outbound RV/CV/CM/VS.
+
+`js/wind-navigation.mjs` converts wind FROM to its velocity bearing with `windTo = normalize360(windFrom + 180)`. With unit course vector `c` and wind vector `w`, it solves `|VS*c - w| = TAS`: `VS = dot(w,c) + sqrt(TAS² - cross(w,c)²)`. The air vector is `VS*c - w`; its bearing gives CV. Tests reconstruct `airVector(CV,TAS) + windVector(windTo,W) = groundVector(RV,VS)` rather than relying on a sign-sensitive approximation. If crosswind exceeds TAS or forward VS is nonpositive, the leg is unachievable and derived values are null/dashes; NaN and Infinity are not propagated.
+
+Zero wind yields CV = RV, VS = TAS, and CM = `normalize360(CV - DM)`. Where geographic RV is unavailable, zero-wind timing still uses TAS for compatibility, but headings remain unavailable. Nonzero-wind navigation requires RV.
+
+Each destination waypoint stores the inbound `legTimeHours = legDistance / originatingWaypoint.groundSpeedKt`; cumulative time is the sum of full-precision leg times. Fuel uses these new times, so headwind increases time/fuel and tailwind reduces them. Changing TAS, either wind input, DM, route order/geometry, or loading a route invokes the existing recalculation path. Geometry, calibration, PDF coordinates and true-track derivation are unchanged.
+
+## Persistent aircraft profiles
+
+Aircraft are independent UTF-8 JSON files in **C:\MyNacAI\nav\aircraft\**, resolved from the server root. `createServer()` automatically creates this directory. No localStorage is used. The implementation stays in `server.js` and the existing browser `js/app.js`; no dependency was added.
+
+```json
+{
+  "format": "MyNavAI-aircraft",
+  "version": 1,
+  "name": "KR2S",
+  "registration": "F-JABC",
+  "speedKt": 90,
+  "fuelConsumptionLph": 18
+}
+```
+
+The format is case-sensitive. Name is a trimmed NFC-normalized nonempty string, maximum 80 characters. Registration is a string, may be empty, maximum 80 characters; control characters are rejected. Both numbers must be finite and > 0. Numeric strings, missing fields and null are rejected. Unknown properties are discarded. Aircraft validation deliberately follows these positive-number requirements; the existing route schema still limits saved route speed to 1–500 kt. No capacity, reserve, endurance or remaining-fuel fields are added.
+
+| Method/path | Behavior |
+| --- | --- |
+| `GET /api/aircraft` | `{aircraft: [{filename, name, registration}], warnings: [...]}`, sorted by French name |
+| `GET /api/aircraft/:filename` | Validated profile JSON |
+| `POST /api/aircraft` | Profile JSON directly as body; creates a file; returns `{filename, name, registration}` |
+| `PUT /api/aircraft/:filename` | Profile JSON directly as body; updates an existing valid profile in the same file; same response |
+| `DELETE /api/aircraft/:filename` | Deletes only that file; returns `{deleted: filename}` |
+
+POST/PUT require application/json. All success/error responses are JSON; unknown endpoints never serve index.html. Existing local Host/Origin restrictions, 1 MiB limit and path/link protections apply. Identifiers use the same restricted filename syntax as routes. `aircraftPath()` always resolves within nav/aircraft; browser paths are never accepted. Invalid files are skipped with warnings on list. Updates to missing files return 404; invalid fields return 422.
+
+Creation uses registration, or name when registration is blank, passed through the existing server-side slug sanitizer (accent removal, safe ASCII letters/digits/hyphens, 60-character stem, Windows reserved-name protection). F-JABC becomes F-JABC.json. If occupied case-insensitively, an eight-character random UUID suffix is added; a further collision is rejected. Creation never overwrites another profile. Updating name/registration retains the original filename. Writes use exclusive temporary files, flush and atomic rename, consistent with routes. No cross-process coordination or defense against a hostile local filesystem race is promised.
+
+UI IDs: `savedAircraft`, `aircraftName`, `aircraftRegistration`, `newAircraft`, `saveAircraft`, `deleteAircraft`, and `aircraftStorageStatus`. Existing `aircraftSpeed` and `fuelConsumption` remain the active navigation inputs. `selectedAircraftFilename` identifies the loaded/saved file. Selection fetches all four fields and calls the existing `calculateNavigation()` and `updateWaypointList()`; it introduces no new navigation formulas. `aircraftAction()` serializes profile actions and blocks overlapping route load/save operations, showing JSON/network errors in the aircraft panel.
+
+Nouvel avion clears selection and identity but retains current speed/consumption as initial values. Enregistrer creates when unselected, updates when selected; editing fields is not an automatic disk save. Supprimer asks for confirmation, refreshes the list, clears selection/identity, and preserves current numeric settings and all route files. No profile is automatically selected at startup. Switching profiles can replace unsaved profile edits; no autosave or cross-tab synchronization is implemented.
+
+CODEX-016 adds the stable aircraft filename reference and display units to routes. Existing `speedKt` and `fuelConsumptionLph` remain manual/no-profile fallbacks; a resolved aircraft's current profile data takes precedence. Editing/deleting a profile does not rewrite route JSON, but editing its performance affects subsequent loads of routes referencing it. Missing profiles preserve the current aircraft, and old routes keep current selections. Explicit `selectedAircraftId: null` restores no-profile manual settings. Aircraft profiles still contain canonical `speedKt`; their schema and Fb behavior are unchanged.
+
+Printing uses the selected profile's current name/registration fields in `printAircraftName` and `printAircraftRegistration`. `printAircraftBlock` is hidden when no aircraft is selected; `printRegistrationBlock` is also hidden for empty registration. Existing numeric totals and waypoint table calculations are unchanged. The header can reflect unsaved edits, consistently with current speed/consumption used for the printed navigation.
+
+## Route persistence: project JSON files
+
+The authoritative storage is **C:\MyNacAI\nav\saved-routes\**, resolved relative to `server.js`, never from a browser-supplied path. Each route occupies one UTF-8 JSON file. The server automatically creates `nav` and `nav/saved-routes` if missing.
+
+### Version 1 JSON format
+
+```json
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "Candillargues - Nîmes",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 90,
+  "fuelConsumptionLph": 18,
+  "windDirectionTrueDeg": 10,
+  "windSpeedKt": 10,
+  "magneticDeclinationDeg": 2,
+  "reverseRoute": false,
+  "selectedAircraftId": "KR2S.json",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
+  "waypoints": [
+    { "name": "Départ", "altitude": 150, "altitudeReference": "QNH", "x": 208, "y": 1277 },
+    { "name": "Arrivée", "altitude": 65, "altitudeReference": "FL", "x": 207, "y": 645 }
+  ]
+}
+```
+
+`speedKt` is canonical TAS in knots regardless of the current UI speed unit. Wind direction is true meteorological FROM direction, wind speed is canonical knots, and magnetic declination is degrees with East positive. Waypoint `altitude` is a numeric planned value or null and `altitudeReference` identifies its vertical reference. x/y retain the existing scale-1 PDF.js viewport convention. Array order is the normal route order. CODEX-016 stores the selected aircraft reference and display-unit preferences. Formatted altitude strings and derived Fb/CV/CM/VS/time/fuel are not stored. CODEX-012 adds optional waypoint IDs and timer configuration; CODEX-015 adds reverse traversal. Zoom, calibration and timestamps are not stored. Extra submitted properties are discarded by constructing a fresh validated document. Loading retains supplied IDs or creates legacy UUIDs, restores navigation context, then recalculates all derived navigation.
+
+Validation is applied before writing and when reading files:
+
+- Exact format/version above; fixed map `marseille-2026.pdf` and page 3.
+- Trimmed NFC-normalized display name: 1–50 characters; waypoint names: 1–20. Control characters are rejected. Spaces and accents remain supported.
+- Finite numeric TAS from 1–500 kt; optional wind direction from 0 inclusive to less than 360°T, wind speed from 0–500 kt, and DM from -180° to +180°. Numeric strings and null are rejected.
+- Legacy routes without wind/DM fields remain valid. The browser supplies defaults 000°T, 0 kt and 0° DM when loading them.
+- Optional Boolean `reverseRoute`; missing means normal (`false`) on loading. Waypoints are always saved in normal/original order.
+- Optional `selectedAircraftId` is a safe aircraft profile filename or null; optional `speedUnit` and `distanceUnit` use the existing unit enums. See CODEX-016 above for fallback and restoration semantics.
+- Finite x from 0–2863 and y from 0–1871, matching the current page's scale-1 bounds.
+- 1–2000 waypoint objects. Numeric strings, nulls, and missing required fields are rejected.
+- Maximum request/file size: 1 MiB. Altitude step 100 remains an HTML entry constraint, not a file-schema requirement.
+
+### API
+
+| Method/path | Input and response |
+| --- | --- |
+| `GET /api/routes` | `{routes: [{filename, name}], warnings: [...]}`, sorted by French display name |
+| `GET /api/routes/:filename` | Validated version-1 route document |
+| `POST /api/routes` | JSON body `{route: <document>, overwrite: false}`; returns `{filename, name}` |
+| `DELETE /api/routes/:filename` | Deletes one route file; returns `{deleted: filename}` |
+
+Save returns 409 when a route with the same normalized display name exists, unless `overwrite: true`. The UI asks before retrying with overwrite. Saving reuses the existing file for that display name, including safe manually named files. Duplicate on-disk display names are rejected as ambiguous. Route creation and replacement both return 200.
+
+Errors use JSON `{error: message}`: 400 malformed JSON/identifier/path, 403 forbidden host/origin/link, 404 missing resource, 405 unsupported method, 409 overwrite/collision conflict, 413 request too large, 415 wrong content type, 422 invalid route schema, 500 unexpected server failure. POST requires `Content-Type: application/json`. Responses are not cached. Invalid/inaccessible JSON files are skipped by listing with visible warnings; their contents are not silently replaced.
+
+### Filename generation and filesystem boundaries
+
+Names are normalized to NFC for display/identity. Filename generation decomposes accents, removes combining marks, turns runs of non-ASCII-alphanumeric characters into hyphens, trims edge hyphens, and limits the stem to 60 characters. An empty result becomes `Route`. Windows reserved stems (CON, PRN, AUX, NUL, COM0–9, LPT0–9) receive a `Route-` prefix. Append `.json`.
+
+For example, `Candillargues - Nîmes` becomes `Candillargues-Nimes.json`; `Tour Camargue` becomes `Tour-Camargue.json`. If the candidate is already occupied by a different route or invalid file, a 12-hex-character SHA-256 suffix of the normalized display name is added. Occupancy comparisons are case-insensitive even on case-sensitive systems. A further collision is rejected rather than overwriting unrelated data.
+
+API filenames must match `[A-Za-z0-9][A-Za-z0-9_-]{0,119}.json` (with a literal dot), excluding reserved Windows device names. No slashes, backslashes, colons, nulls, arbitrary extensions, or dot segments are accepted. The API never uses a request-body filename/path to choose a target. Static serving uses an exact URL allowlist and does not expose route storage, server source, package metadata, or arbitrary project files.
+
+All served/stored path components are checked for symlinks/junctions; linked files and nonregular route files are rejected. The server requires local Host headers, rejects foreign Origin/cross-site browser requests, and exposes no CORS policy. It is intended for a trusted local machine, not public hosting. This is not a defense against another local process with filesystem access racing to replace directories.
+
+Route filesystem operations are synchronous and serialized within the single Node process. Writes create an exclusive randomly named temporary file in the route directory, flush/close it, then rename it into place. Normal error paths clean up temporary files; a process crash can leave a harmless `.save-*.tmp` file ignored by listing. No multi-process coordination, backups, or undo is implemented.
+
+### Browser flow and migration
+
+`routeRequest()` reads response text and checks Content-Type/JSON before parsing. Errors include method, URL, HTTP status, content type and up to 1000 response characters (full response text is retained on the error object). Non-JSON conflicts do not trigger overwrite confirmation. `routeAction()` disables route controls while a request runs and reports errors in `routeStorageStatus`. `updateSavedRouteList()` uses filenames as option values and display names as text. `persistRoute()` handles save conflicts and confirmation.
+
+Save requires a name and waypoints. Load replaces the current route, recomputes navigation, and automatically frames it in the map viewport. Delete confirms, deletes only the file, optionally clears the matching name input, and leaves active waypoints/speed intact. Dropdown selection copies the display name without loading. There is no autosave or automatic last-route restoration.
+
+Existing localStorage is **never written, cleared, or deleted**. Expand **Importer des routes**:
+
+1. On the same browser profile and origin as the old app (usually `http://localhost:3000`), choose **Importer depuis ce navigateur**. It reads `mynavai.routes.v1`, converts legacy speed/altitude fields to the current canonical fields with an unknown (`null`) vertical reference, and submits each route through server validation. Conflicting names ask before replacement.
+2. The JSON-file picker accepts either one version-1 route document or the old object keyed by route name. It reports imported, skipped, and failed counts, including per-route errors. Partial successful imports are retained; this is not an all-or-nothing transaction.
+3. For routes stored on another hostname, port, or browser profile, open that original origin/profile and export the old value from browser DevTools. This read-only snippet downloads a copy without deleting anything:
+
+```js
+const raw = localStorage.getItem("mynavai.routes.v1");
+if (!raw) throw new Error("No legacy routes on this origin");
+const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+const link = document.createElement("a");
+link.href = url;
+link.download = "mynavai-legacy-routes.json";
+link.click();
+setTimeout(() => URL.revokeObjectURL(url), 1000);
+```
+
+Then choose that downloaded file in the new app's import control. A generic static server on a different port is not needed for normal operation. If the original origin is no longer available, restore access to that origin to export its browser storage; the new origin cannot read it automatically.
+
+Malformed or out-of-range legacy routes are reported and remain in localStorage for manual correction. Do not delete the original browser data until the user has verified their imported files. The server itself cannot inspect browser localStorage.
+
+## Discrepancies and remaining limitations
+
+The chart path, selected page and vertical-side model match the original heads-up. Saved calibration points have since been updated by the user and include geography; do not restore the original example over them. Coordinates mean scale-1 viewport coordinates; passage times are elapsed times; manual calibration has an explicit fixed-file save button. Naming differs between UI (`MyNavAI`), workspace (`MyNacAI`), and npm package (`mynacai`). The launcher runs the Node server.
+
+Issues for later consideration, not authorization for unrelated changes:
+
+- Loading a route replaces unsaved route work without confirmation and does not reset creation/calibration modes. Refresh loses unsaved route work or a completed calibration that has not been saved. Draft calibration itself now preserves the prior active calibration.
+- The waypoint-creation dialog's Escape cancellation still has no dedicated cleanup handler; the new calibration dialog does handle Escape safely.
+- Routes have no calibration snapshot/version; later calibration changes alter calculations for saved geometry.
+- Waypoint-mode canvas clicks are not explicitly blocked during an active PDF render; their coordinate conversion uses the canvas tile currently positioned on screen.
+- The 100 px selector and 310 px contextual panel remain permanently visible and may be awkward on small screens; the structure can support a later collapsible context panel.
+- Route lists do not automatically synchronize between tabs. No automatic backup, undo, or application export/download button exists; route files can be copied from disk.
+- File validation deliberately supports only the current map/page. Legacy routes outside the current field limits need correction before import.
+- Displayed navigation distance is still a local planar estimate. Geographic conversion/true bearings are approximate as detailed above. Wind is one global constant vector; vertical-flight modeling and absolute departure times are absent.
+
+Waypoint names loaded from files now use `textContent` in sidebar cards, as SVG labels already did, so imported names are not interpreted as HTML. This targeted change accompanies file import; navigation and calibration code were not refactored.
+
+## Verification and future work
+
+Run `npm test` (or `npm.cmd test` in restricted PowerShell). All **84 tests** passed after CODEX-009 reorganized the desktop UI domains. Coverage includes:
+
+- Degrees/minutes conversion, point/comma parsing, N/S/E/W, bounds and invalid minutes, display rounding/carry.
+- Analytically known affine positions, all-four-control influence, rotated chart north, extrapolation, degeneracy, and longitude unwrapping.
+- Cardinal bearings, zero/360 normalization, undefined bearings, and analytic equatorial great-circle distance.
+- A fixed legacy scale-only calibration fixture, unchanged PDF distance/time results, existing route-file compatibility and waypoint ordering. Tests do not depend on the user's mutable saved calibration.
+- Calibration API fixed-target writes, strict validation, readback, protected linked paths, and preservation of existing data on rejected writes.
+- The manual dialog's four clicks at zoom 2, validation errors, cancellation, no silent autosave, failed-save retry, successful save and reload, using a DOM stub.
+- Existing route HTTP/disk/UI/migration tests and non-JSON response diagnostics.
+- Single-leg and cumulative fuel, zero fuel at departure, speed/rate input recalculation, invalid inputs, JSON/disk save/load of the rate, omitted derived fuel and legacy routes without a rate.
+- Default NM/kt behavior, exact 1.852 NM/km and kt/km/h conversions, drift-free repeated switching, bidirectional speed/Fb edits, invalid Fb protection, independent distance/speed choices, canonical time/fuel calculations, and unit-aware print output.
+- Printed waypoint order, existing true-track formatting, first-row conventions, precision, print-button invocation and beforeprint refresh after order/position changes, using a DOM stub.
+- Route PDF bounds and 10% per-side padding; wide/tall and flat routes; single/coincident/empty points; min/max zoom; unchanged waypoint data; scroll clamping and scrollbar remeasurement; prior zoom/scroll independence and subsequent manual zoom.
+- Successful saved-route loading invokes the shared centering path only after waypoint/navigation setup; failed loading does not center or replace the active route. Render-in-progress centering waits for idle before framing and requesting the newly visible tile.
+- Visible tile calculation and page-edge clipping, 50% overscan coverage, scroll rerender boundaries, visual-center preservation across zoom, min/max zoom regressions, and tile-local clicks mapped back to canonical PDF coordinates.
+- PDF master/subgroup defaults and all-enabled bypass; image dimension grouping; stateful fill/stroke/text color grouping across save/restore; master override with remembered child selection; image/vector/text/other suppression; mandatory clip/state retention; actual page-3 family counts; and filter-triggered tile rerender with unchanged zoom, scroll and waypoint state.
+- Empty/current dialog choices and default append selection; insertion before first/middle/last; UUID resolution with duplicate names; stale-target refusal; recalculated leg/cumulative time/fuel order; unchanged route JSON schema/order; and insertion from a panned CODEX-001 tile.
+- Outbound tracks for empty, single, two-point and multi-point routes; last-waypoint null; acquiring/losing a track when the route end changes; both sides of a CODEX-002 insertion; unchanged bearing normalization; outbound print tracks with unchanged inbound leg columns; and derivation from legacy saved routes without schema changes.
+- Aircraft disk creation/list/load/update/delete; safe filename collisions, traversal and hard-link rejection, positive finite speed/fuel validation, JSON errors, selection-driven recalculation, print identity/empty registration, deletion confirmation, unchanged route snapshots and legacy loading. Files are isolated in temporary test workspaces and cleaned up.
+- Zero/head/tail/crosswind triangles, vector reconstruction, the 80 kt / RV 050° / wind 010° at 10 kt example, impossible crosswind, angle normalization, East/West DM, unit conversion, per-leg timing/fuel, multiple courses, final-waypoint semantics, persistence validation and pre-CODEX-008 defaults.
+- Default ROUTE selection, exclusive ROUTE/AIRCRAFT/METEO switching, control ownership/single DOM instances, and preservation of representative map/navigation state during presentation-only switching.
+
+Representative **synthetic equatorial** comparison (not geographic values of Marseille; these data exist only in tests):
+
+| Leg | Primary PDF NM | Geographic NM | Difference NM | Difference % |
+| --- | ---: | ---: | ---: | ---: |
+| North | 30.000000 | 30.020270 | +0.020270 | +0.0676 |
+| East | 20.000000 | 20.013513 | +0.013513 | +0.0676 |
+| Diagonal | 36.055513 | 36.079733 | +0.024221 | +0.0672 |
+
+These compare a synthetic rectangle calibrated at 30 NM per 0.5 degree against the declared mean-radius sphere. They are not evidence of real-chart accuracy; the current user-saved controls have not been independently validated.
+
+Syntax and DOM-ID checks passed. CODEX-008 intentionally changes timing/fuel to use per-leg VS; distance, geographic, calibration and PDF geometry calculations are unchanged. No dependencies were added. Tests use isolated temporary files. A direct PDF.js/@napi-rs canvas check previously rendered center tiles successfully at zoom 0.5, 1, 2, 3, 4 and 5; the 500% logical page was 14315 × 9355 while its 800 × 600 viewer tile with overscan was only 1601 × 1201.
+
+No real-browser visual or pilot-coordinate validation was performed; the dialog tests use a DOM stub. Restart the local Node server after changing its code so that it serves the new module/API, then refresh the browser. Only the MyNavAI Node server should serve port 3000: a previously running `npx serve` process once returned HTML 404s on localhost while the Node API worked on 127.0.0.1; that conflicting process was removed.
+
+Useful checks:
+
+```powershell
+node --check server.js
+node --check js/geography.mjs
+node --check test/geography.test.js
+node --check test/routes.test.js
+Get-Content js/app.js -Raw -Encoding UTF8 | node --input-type=module --check
+npm.cmd test
+```
+
+For future relevant changes, verify chart rendering, zoom independence, waypoint flows, legacy/geographic calibration, NM/time calculations, true tracks, calibration save/reload, and route-file persistence. Keep the local approximation isolated so a full Lambert inverse can replace it without changing canonical x/y or the approved primary distance method.

@@ -1,0 +1,8 @@
+{
+  "format": "MyNavAI-aircraft",
+  "version": 1,
+  "name": "KR2S",
+  "registration": "KR2S",
+  "speedKt": 140,
+  "fuelConsumptionLph": 15
+}
