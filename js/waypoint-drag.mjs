@@ -102,4 +102,5 @@ export function installWaypointDragging({ surface, getWaypoints, getZoom, toPdf,
             consume(event);
         }
     }, true);
+    return { isActive: () => !!owned, hit };
 }

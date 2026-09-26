@@ -1,6 +1,7 @@
 import * as pdfjsLib
     from "../node_modules/pdfjs-dist/build/pdf.mjs";
 import { installMapPrinting } from "./map-print.mjs";
+import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
 
 import { parseCalibration, degreesMinutesToDecimal, formatCoordinate,
@@ -438,7 +439,7 @@ async function loadMap() {
 // PDF RENDER
 // ==================================================
 
-async function renderMap({ centerPdf = null } = {}) {
+async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
 
     if (
         !pdfPage
@@ -486,7 +487,11 @@ async function renderMap({ centerPdf = null } = {}) {
         `0 0 ${mapWidth} ${mapHeight}`
     );
 
-    if (centerPdf) {
+    if (cursorAnchor) {
+        const rect = viewer.getBoundingClientRect();
+        viewer.scrollLeft = cursorAnchor.point.x * zoom - (cursorAnchor.clientX - rect.left - viewer.clientLeft);
+        viewer.scrollTop = cursorAnchor.point.y * zoom - (cursorAnchor.clientY - rect.top - viewer.clientTop);
+    } else if (centerPdf) {
         viewer.scrollLeft = Math.max(0, Math.min(mapWidth - viewer.clientWidth,
             centerPdf.x * zoom - viewer.clientWidth / 2));
         viewer.scrollTop = Math.max(0, Math.min(mapHeight - viewer.clientHeight,
@@ -511,6 +516,7 @@ async function renderMap({ centerPdf = null } = {}) {
     canvas.style.top = `${region.top}px`;
     canvasRegion = region;
     renderedRegion = null;
+    drawOverlay();
     let renderSucceeded = false;
 
 
@@ -833,12 +839,11 @@ document
                 true;
 
 
-            canvas.style.cursor =
-                "crosshair";
+            canvas.style.cursor = "";
 
 
             status.textContent =
-                "Clique sur la carte pour ajouter le waypoint";
+                "Clic droit sur la carte, puis « Créer un waypoint »";
         }
     );
 
@@ -859,7 +864,7 @@ function cancelManualCalibration() {
     calibrationDraft = [];
     pendingCalibrationPoint = null;
     if (calibrationDialog.open) calibrationDialog.close();
-    canvas.style.cursor = "default";
+    canvas.style.cursor = "";
     calibrationMessage.textContent = "Calibration annulée — calibration précédente conservée.";
     updateCalibrationInfo();
     drawOverlay();
@@ -1017,40 +1022,20 @@ canvas.addEventListener(
         }
 
 
-        // ==========================================
-        // WAYPOINT CLICK
-        // ==========================================
-
-        if (!addWaypointMode)
-            return;
-
-
-        pendingPoint = {
-
-            x:
-                pdfX,
-
-            y:
-                pdfY
-        };
-
-
-        waypointName.value =
-            `WP${waypoints.length + 1}`;
-
-
-        prepareNewWaypointDialog();
-
-        populateWaypointInsertion();
-        waypointInsertionError.textContent = "";
-
-
-        dialog.showModal();
-
-
-        waypointName.select();
+        // Empty-map left clicks intentionally do nothing outside calibration.
     }
 );
+
+function createWaypointAt(point) {
+    pendingPoint = { ...point };
+    addWaypointMode = true;
+    waypointName.value = `WP${waypoints.length + 1}`;
+    prepareNewWaypointDialog();
+    populateWaypointInsertion();
+    waypointInsertionError.textContent = "";
+    dialog.showModal();
+    waypointName.select();
+}
 
 
 // ==================================================
@@ -1072,7 +1057,7 @@ function finishCalibration(points) {
     calibrationMode = false;
     calibrationDraft = [];
     calibrationDirty = true;
-    canvas.style.cursor = "default";
+    canvas.style.cursor = "";
     calculateCalibrationScale();
     calculateNavigation();
     updateWaypointList();
@@ -1173,7 +1158,7 @@ waypointForm.addEventListener(
 
 
         canvas.style.cursor =
-            "default";
+            "";
 
 
         dialog.close();
@@ -1215,7 +1200,7 @@ document
 
 
             canvas.style.cursor =
-                "default";
+                "";
 
 
             dialog.close();
@@ -2725,7 +2710,7 @@ syncSpeedControls();
 updateWindIndicator();
 
 routeAction(() => updateSavedRouteList());
-installWaypointDragging({ surface: mapContainer, getWaypoints: () => waypoints, getZoom: () => zoom,
+const waypointDrag = installWaypointDragging({ surface: mapContainer, getWaypoints: () => waypoints, getZoom: () => zoom,
     enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
     toPdf: event => {
         const rect = canvas.getBoundingClientRect();
@@ -2736,6 +2721,39 @@ installWaypointDragging({ surface: mapContainer, getWaypoints: () => waypoints, 
     redraw: drawOverlay,
     commit: () => { calculateNavigation(); updateWaypointList(); drawOverlay(); }
 });
+
+let pendingWheelZoom = null;
+let wheelZoomRunning = false;
+async function zoomMapWheel(event) {
+    const target = pendingWheelZoom?.zoom ?? zoom;
+    pendingWheelZoom = { zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
+        event.deltaY < 0 ? target * ZOOM_FACTOR : target / ZOOM_FACTOR)),
+        point: mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
+        clientX: event.clientX, clientY: event.clientY };
+    if (wheelZoomRunning) return;
+    wheelZoomRunning = true;
+    try {
+        while (pendingWheelZoom) {
+            await waitForRenderIdle();
+            const request = pendingWheelZoom;
+            pendingWheelZoom = null;
+            if (!request) continue;
+            if (request.zoom === zoom || waypointDrag.isActive()) continue;
+            zoom = request.zoom;
+            clearTimeout(scrollRenderTimer);
+            await renderMap({ cursorAnchor: request });
+        }
+    } finally { wheelZoomRunning = false; }
+}
+window.addEventListener('pointerdown', () => { pendingWheelZoom = null; }, true);
+window.addEventListener('keydown', event => { if (event.key === 'Escape') pendingWheelZoom = null; });
+
+installMapInteraction({ surface: mapContainer, viewer,
+    menu: document.getElementById('mapContextMenu'),
+    createButton: document.getElementById('mapCreateWaypoint'), waypointDrag,
+    enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
+    toPdf: event => mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
+    zoomWheel: zoomMapWheel, createWaypoint: createWaypointAt });
 
 installMapPrinting({ button: document.getElementById("printMap"), viewer, map: mapContainer,
     overlay, routeName, reverseRoute, getPage: () => pdfPage, getZoom: () => zoom,

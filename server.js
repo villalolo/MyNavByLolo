@@ -17,6 +17,7 @@ const STATIC_FILES = new Map([
     ["/js/app.js", ["js/app.js", "text/javascript; charset=utf-8"]],
     ["/js/map-print.mjs", ["js/map-print.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-drag.mjs", ["js/waypoint-drag.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/map-interaction.mjs", ["js/map-interaction.mjs", "text/javascript; charset=utf-8"]],
     ["/js/route-time-markers.mjs", ["js/route-time-markers.mjs", "text/javascript; charset=utf-8"]],
     ["/js/geography.mjs", ["js/geography.mjs", "text/javascript; charset=utf-8"]],
     ["/js/navigation-sheet.mjs", ["js/navigation-sheet.mjs", "text/javascript; charset=utf-8"]],

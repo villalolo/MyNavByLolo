@@ -132,7 +132,7 @@
         <hr>
         <h2>Waypoints</h2>
         <button id="addWaypoint">+ Nouveau waypoint</button>
-        <div id="addInstructions">Clique sur « Nouveau waypoint » puis clique sur la carte.</div>
+        <div id="addInstructions">Clic droit sur la carte → Créer un waypoint. Glisser pour déplacer la carte ; molette pour zoomer.</div>
         <div id="waypointList"></div>
       </section>
 
@@ -232,6 +232,10 @@
 
     <main id="viewer">
       <div id="mapContainer"><canvas id="pdfCanvas"></canvas><svg id="waypointOverlay"></svg></div>
+      <div id="mapContextMenu" role="menu" aria-label="Carte" hidden>
+        <button id="mapCreateWaypoint" type="button" role="menuitem">Créer un waypoint</button>
+        <button type="button" role="menuitem" disabled title="Disponible ultérieurement">Créer un POI</button>
+      </div>
     </main>
 
 </div>
