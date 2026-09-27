@@ -426,6 +426,12 @@ function client(base, legacy = null) {
             totalDistance: element("totalDistance").textContent
         })
     });
+    context.measurement = require('../js/map-measurement.mjs').createMapMeasurement({
+        overlay: { children: [], replaceChildren() { this.children = []; }, appendChild(node) { this.children.push(node); },
+            ownerDocument: { createElementNS: () => ({ setAttribute() {} }) } },
+        button: element('mapMeasure'), getTransform: () => context.geographicTransform,
+        getUnit: () => element('distanceUnit').value, getZoom: () => context.zoom ?? 1
+    });
     vm.runInContext(source.slice(source.indexOf("function updateWindIndicator()"), source.indexOf("// SPEED CHANGE")), context);
     vm.runInContext(source.slice(source.indexOf("aircraftSpeed.addEventListener("), source.indexOf("function drawOverlay()")), context);
     vm.runInContext(source.slice(source.indexOf("let routeTimer ="), source.indexOf("const LEGACY_ROUTE_STORAGE_KEY")), context);
@@ -452,6 +458,23 @@ test('RADIO stays blank and printing adds no route or waypoint persistence field
     ui.context.window.handlers.beforeprint();
     assert.ok(ui.element('printWaypointRows').children.filter(row => row.className === 'navigationWaypointRow')
         .every(row => row.children[4].textContent === ''));
+});
+
+test('temporary measurement is absent from saved JSON, survives failed loading and clears on successful loading', async t => {
+    const f = await fixture(t), ui = returnRouteClient(f.base), m = ui.context.measurement;
+    const routeBefore = JSON.stringify(ui.context.waypoints);
+    m.start({ x: 500, y: 500 }); m.add({ x: 700, y: 800 });
+    assert.equal(JSON.stringify(ui.context.waypoints), routeBefore);
+    await ui.click('saveRoute');
+    const filename = ui.element('savedRoutes').value;
+    const stored = JSON.parse(fs.readFileSync(path.join(f.directory, filename), 'utf8'));
+    assert.doesNotMatch(JSON.stringify(stored), /measurement|measurementPoints|totalNM/);
+    assert.equal(stored.waypoints.length, ui.context.waypoints.length);
+    ui.element('savedRoutes').value = 'Does-not-exist.json';
+    await ui.click('loadRoute'); assert.equal(m.state.active, true); assert.equal(m.state.points.length, 2);
+    ui.element('savedRoutes').value = filename;
+    await ui.click('loadRoute');
+    assert.deepEqual(m.state, { active: false, points: [] }); assert.equal(ui.element('mapMeasure').textContent, 'Mesurer');
 });
 
 test("UI save/load/delete writes files and recalculates navigation with persistent IDs", async t => {

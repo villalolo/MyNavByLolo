@@ -25,6 +25,17 @@ export const DEFAULT_PDF_SUBGROUPS = Object.freeze(Object.fromEntries(
     Object.values(PDF_SUBGROUPS).flat().map(group => [group.id, true])
 ));
 
+export function normalizePdfColor(color) {
+    if (typeof color !== "string") return null;
+    const hex = color.match(/^#?([0-9a-f]{6})$/i)?.[1];
+    if (hex) return `#${hex.toUpperCase()}`;
+    const rgb = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if (!rgb) return null;
+    const values = rgb.slice(1).map(Number);
+    if (values.some(value => value > 255)) return null;
+    return `#${values.map(value => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
 const VECTOR_COLORS = Object.freeze({
     "vector-neutral": new Set(["#141413", "#2c2e35", "#595b61", "#65676c", "#6f7176",
         "#707276", "#7a7c80", "#85878b", "#9b9ca0", "#b0b1b3", "#d8d9da", "#f5f5f6", "#ffffff"]),
@@ -94,7 +105,9 @@ export function classifyPdfOperatorList(operatorList, classifier) {
             continue;
         }
         if (operation === classifier.constructPath) {
-            families[index] = pendingClip ? "support" : "vectors";
+            const args = operatorList.argsArray[index] ?? [];
+            const pathPaint = paintKind(args[0], classifier.ops);
+            families[index] = !pendingClip && (pathPaint || args.length === 0) ? "vectors" : "support";
             pendingClip = false;
         } else if (classifier.imageOps.has(operation)) {
             families[index] = "images";
@@ -109,11 +122,22 @@ export function classifyPdfOperatorList(operatorList, classifier) {
     return families;
 }
 
+function paintKind(operation, ops) {
+    if (Array.isArray(operation)) operation = operation.at(-1);
+    if ([ops.fill, ops.eoFill, ops.rawFillPath].includes(operation)) return "fill";
+    if ([ops.stroke, ops.closeStroke].includes(operation)) return "stroke";
+    if ([ops.fillStroke, ops.eoFillStroke, ops.closeFillStroke, ops.closeEOFillStroke].includes(operation)) return "fill+stroke";
+    return null;
+}
+
 export function analyzePdfOperatorList(operatorList, classifier, resolveImage = () => null) {
     const families = classifyPdfOperatorList(operatorList, classifier);
     const subgroups = new Array(families.length).fill(null);
     const counts = Object.fromEntries(Object.keys(DEFAULT_PDF_SUBGROUPS).map(id => [id, 0]));
     const styles = Object.fromEntries(Object.keys(DEFAULT_PDF_SUBGROUPS).map(id => [id, new Set()]));
+    const paintTypes = new Array(families.length).fill(null);
+    const paintColors = new Array(families.length).fill(null);
+    const paintCounts = { fills: {}, strokes: {}, text: {} };
     let state = { stroke: "#000000", fill: "#000000", lineWidth: 1 };
     const stack = [];
     for (let index = 0; index < operatorList.fnArray.length; index++) {
@@ -121,8 +145,8 @@ export function analyzePdfOperatorList(operatorList, classifier, resolveImage = 
         const args = operatorList.argsArray[index] ?? [];
         if (operation === classifier.ops.save) stack.push({ ...state });
         else if (operation === classifier.ops.restore) state = stack.pop() ?? state;
-        else if (operation === classifier.ops.setStrokeRGBColor) state.stroke = args[0];
-        else if (operation === classifier.ops.setFillRGBColor) state.fill = args[0];
+        else if (operation === classifier.ops.setStrokeRGBColor) state.stroke = normalizePdfColor(args[0]) ?? args[0];
+        else if (operation === classifier.ops.setFillRGBColor) state.fill = normalizePdfColor(args[0]) ?? args[0];
         else if (operation === classifier.ops.setLineWidth) state.lineWidth = args[0];
 
         let subgroup = null;
@@ -131,23 +155,93 @@ export function analyzePdfOperatorList(operatorList, classifier, resolveImage = 
             subgroup = image && image.width <= 64 && image.height <= 64 ? "image-tiles" : "image-large";
             styles[subgroup].add(image ? `${image.width}x${image.height}` : "dimensions inconnues");
         } else if (families[index] === "vectors") {
-            const pathOperations = args[0];
-            const paintOperation = Array.isArray(pathOperations) ? pathOperations.at(-1) : pathOperations;
-            const strokePaint = paintOperation === classifier.ops.stroke || paintOperation === classifier.ops.closeStroke;
-            const color = strokePaint ? state.stroke : state.fill;
+            const kind = operation === classifier.constructPath ? paintKind(args[0], classifier.ops) : paintKind(operation, classifier.ops);
+            if (!kind) continue;
+            const fillColor = state.fill, strokeColor = state.stroke;
+            const color = kind === "stroke" ? strokeColor : fillColor;
             subgroup = colorSubgroup(color, VECTOR_COLORS, "vector-other");
-            styles[subgroup].add(`${color} / ${strokePaint ? "trait" : "remplissage"} / ${state.lineWidth}`);
+            paintTypes[index] = kind;
+            paintColors[index] = { fill: kind !== "stroke" ? fillColor : null,
+                stroke: kind !== "fill" ? strokeColor : null };
+            if (kind !== "stroke") addColorCount(paintCounts.fills, fillColor);
+            if (kind !== "fill") addColorCount(paintCounts.strokes, strokeColor);
+            styles[subgroup].add(`${color} / ${kind} / ${state.lineWidth}`);
         } else if (families[index] === "text") {
-            subgroup = colorSubgroup(state.fill, TEXT_COLORS, "text-warm");
-            styles[subgroup].add(state.fill);
+            const color = normalizePdfColor(state.fill) ?? state.fill;
+            subgroup = colorSubgroup(color, TEXT_COLORS, "text-warm");
+            paintTypes[index] = "text";
+            paintColors[index] = { text: color };
+            addColorCount(paintCounts.text, color);
+            styles[subgroup].add(color);
         }
         if (subgroup) {
             subgroups[index] = subgroup;
             counts[subgroup]++;
         }
     }
-    return { families, subgroups, counts,
+    return { families, subgroups, counts, paintTypes, paintColors, paintCounts,
         styles: Object.fromEntries(Object.entries(styles).map(([id, values]) => [id, [...values].sort()])) };
+}
+
+function addColorCount(counts, color) {
+    if (color) counts[color] = (counts[color] ?? 0) + 1;
+}
+
+export function createDetailedPdfFilterState(analysis) {
+    const all = colors => Object.fromEntries(Object.keys(colors ?? {}).sort().map(color => [color, true]));
+    return { masters: { ...DEFAULT_PDF_FILTERS }, subgroups: { ...DEFAULT_PDF_SUBGROUPS },
+        fills: all(analysis.paintCounts.fills), strokes: all(analysis.paintCounts.strokes),
+        text: all(analysis.paintCounts.text) };
+}
+
+function bitsetSignature(values) {
+    const entries = Object.entries(values ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    let bits = 0n;
+    entries.forEach(([, enabled], index) => { if (enabled !== false) bits |= 1n << BigInt(index); });
+    return `${entries.length}:${bits.toString(16)}`;
+}
+
+export function detailedPdfFilterSignature(state) {
+    return ["pdf1", bitsetSignature(state.masters), bitsetSignature(state.subgroups),
+        bitsetSignature(state.fills), bitsetSignature(state.strokes), bitsetSignature(state.text)].join("|");
+}
+
+export function createDetailedPdfOperationsFilter(analysis, state) {
+    // Freeze a render's filter semantics even if the user changes controls while a tile is queued.
+    state = Object.fromEntries(Object.entries(state).map(([key, value]) =>
+        [key, value && typeof value === "object" ? { ...value } : value]));
+    const allEnabled = Object.values(state.masters).every(Boolean) && Object.values(state.subgroups).every(Boolean) &&
+        [state.fills, state.strokes, state.text].every(colors => Object.values(colors).every(Boolean));
+    if (allEnabled) return null;
+    const enabledColor = (kind, color) => {
+        const detailed = kind === "fill" ? state.fills : kind === "stroke" ? state.strokes : state.text;
+        if (kind === "fill" || kind === "stroke") {
+            const group = colorSubgroup(color, VECTOR_COLORS, "vector-other");
+            return state.masters.vectors !== false && state.subgroups[group] !== false && detailed[color] !== false;
+        }
+        const group = colorSubgroup(color, TEXT_COLORS, "text-warm");
+        return state.masters.text !== false && state.subgroups[group] !== false && detailed[color] !== false;
+    };
+    return index => {
+        const family = analysis.families[index];
+        if (family === "support") return true;
+        if (family === "images") {
+            if (state.masters.images === false) return false;
+            const subgroup = analysis.subgroups[index];
+            return !subgroup || state.subgroups[subgroup] !== false;
+        }
+        if (family === "other") return state.masters.other !== false;
+        if (family === "vectors") {
+            if (state.masters.vectors === false) return false;
+            const colors = analysis.paintColors[index] ?? {};
+            const allowed = [];
+            if (colors.fill) allowed.push(enabledColor("fill", colors.fill));
+            if (colors.stroke) allowed.push(enabledColor("stroke", colors.stroke));
+            return allowed.length ? allowed.every(Boolean) : true;
+        }
+        if (family === "text") return enabledColor("text", analysis.paintColors[index]?.text);
+        return true;
+    };
 }
 
 export function createPdfOperationsFilter(families, enabled, subgroups = null,

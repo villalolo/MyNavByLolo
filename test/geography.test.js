@@ -326,6 +326,7 @@ test("manual calibration UI validates each click, cancels safely, saves and relo
     const context = vm.createContext({
         ...geo, ...navigationSheet, ...windNavigation, ...sidebarDomains, ...viewportRender, ...pdfContentFilter,
         ...waypointAltitude, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
+        ...require('../js/map-measurement.mjs'),
         Option: function(text, value) { return { textContent: text, value }; },
         pdfjsLib: { GlobalWorkerOptions: {}, OPS: {} },
         document: { getElementById: get, createElement: () => new Element(), createElementNS: () => new Element(), querySelectorAll: () => [] },

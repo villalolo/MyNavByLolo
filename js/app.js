@@ -2,6 +2,7 @@ import * as pdfjsLib
     from "../node_modules/pdfjs-dist/build/pdf.mjs";
 import { installMapPrinting } from "./map-print.mjs";
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
+import { createMapMeasurement } from "./map-measurement.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
 
 import { parseCalibration, degreesMinutesToDecimal, formatCoordinate,
@@ -12,7 +13,8 @@ import { isValidFuelConsumption, formatFuelLiters, updateFuelConsumptionFromTime
 import { applyWindNavigation } from "./wind-navigation.mjs";
 import { timerConfiguration, routeTimeMarkers, timerTickGeometry } from "./route-time-markers.mjs";
 import { DEFAULT_SIDEBAR_DOMAIN, selectSidebarDomain } from "./sidebar-domains.mjs";
-import { calculateRenderRegion, regionContainsViewport, zoomCenterPosition, canvasPointToPdf }
+import { createTileRenderer } from "./pdf-tile-renderer.mjs";
+import { zoomCenterPosition, canvasPointToPdf }
     from "./viewport-render.mjs";
 import { APPEND_WAYPOINT, waypointInsertionChoices, insertWaypoint, effectiveRouteOrder }
     from "./waypoint-order.mjs";
@@ -21,8 +23,9 @@ import { formatWaypointAltitude, parseWaypointAltitude, updateWaypointAltitude }
 import { calculateFuelPlan, formatFuelPlan, calculateAvailablePassengerWeightKg,
     formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
 import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
-    DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList, createPdfOperationsFilter,
-    summarizePdfOperators } from "./pdf-content-filter.mjs";
+    DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList,
+    createDetailedPdfFilterState, createDetailedPdfOperationsFilter,
+    detailedPdfFilterSignature, summarizePdfOperators } from "./pdf-content-filter.mjs";
 
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -52,8 +55,7 @@ const DEFAULT_CALIBRATION_VERTICAL_NM = 30;
 const canvas =
     document.getElementById("pdfCanvas");
 
-const context =
-    canvas.getContext("2d");
+
 
 const overlay =
     document.getElementById("waypointOverlay");
@@ -171,6 +173,8 @@ const calibrateBtn =
 let pdfPage = null;
 let pdfRenderOperatorList = null;
 let pdfOperatorAnalysis = null;
+let pdfDetailedFilterState = null;
+const pdfColorControls = { fills: new Map(), strokes: new Map(), text: new Map() };
 
 let zoom = 1.0;
 let canonicalSpeedKt = 90;
@@ -181,21 +185,22 @@ const MAX_ZOOM = 5.00;
 const ZOOM_FACTOR = 1.25;
 
 let rendering = false;
-let renderedRegion = null;
-let canvasRegion = null;
-let renderAfterCurrent = false;
-let scrollRenderTimer = null;
+const canvasRegion = null; // Bitmap layer spans the logical map.
 let mapLoadPromise = null;
-const renderIdleWaiters = [];
-const RENDER_OVERSCAN_FACTOR = 0.5;
-const SCROLL_RENDER_DELAY_MS = 100;
-
+let tileRenderer = null;
+let pdfInitialization = null;
+let renderVersion = 0;
 
 // --------------------------------------------------
 // WAYPOINT STATE
 // --------------------------------------------------
 
 let waypoints = [];
+
+const measurement = createMapMeasurement({
+    overlay: document.getElementById('measurementOverlay'), button: document.getElementById('mapMeasure'),
+    getTransform: () => geographicTransform, getUnit: () => distanceUnit.value, getZoom: () => zoom
+});
 
 let addWaypointMode = false;
 let pendingPoint = null;
@@ -375,6 +380,12 @@ function calculateCalibrationScale() {
 // ==================================================
 
 async function loadMap() {
+    if (tileRenderer) await tileRenderer.clearTileCache();
+    pdfInitialization = null;
+    pdfRenderOperatorList = null;
+    pdfOperatorAnalysis = null;
+    pdfDetailedFilterState = null;
+    measurement.clear();
 
     status.textContent =
         "Chargement PDF...";
@@ -439,26 +450,58 @@ async function loadMap() {
 // PDF RENDER
 // ==================================================
 
+function getTileRenderer() {
+    return tileRenderer ??= createTileRenderer({
+        renderTile(spec) {
+            const tile = document.createElement("canvas");
+            tile.width = spec.renderWidth; tile.height = spec.renderHeight;
+            tile.style.left = spec.renderLeft + "px"; tile.style.top = spec.renderTop + "px";
+            tile.dataset.tileKey = spec.key;
+            const task = spec.pdfPage.render({ canvasContext: tile.getContext("2d"),
+                viewport: spec.pdfPage.getViewport({ scale: spec.zoom }),
+                transform: [1, 0, 0, 1, -spec.renderLeft, -spec.renderTop],
+                operationsFilter: spec.operationsFilter });
+            return { resource: tile, promise: task.promise, cancel: () => task.cancel() };
+        },
+        show: tile => canvas.appendChild(tile), hide: tile => tile.remove(),
+        onError(error) { console.error(error); status.textContent = "Erreur de rendu"; }
+    });
+}
+
+function initializePdfRendering() {
+    return pdfInitialization ??= (async () => {
+        // Seed exact display indexes, never the differently indexed public list.
+        const probe = document.createElement("canvas");
+        probe.width = probe.height = 1;
+        try {
+            const task = pdfPage.render({ canvasContext: probe.getContext("2d"),
+                viewport: pdfPage.getViewport({ scale: 1 }) });
+            pdfRenderOperatorList = task._internalRenderTask.operatorList;
+            await task.promise;
+            pdfOperatorAnalysis = analyzePdfOperatorList(pdfRenderOperatorList,
+                createPdfOperationClassifier(pdfjsLib.OPS), imageId => {
+                    try { return pdfPage.objs.get(imageId); } catch { return null; }
+                });
+            initializeDetailedPdfControls(pdfOperatorAnalysis);
+        } finally { probe.width = probe.height = 0; }
+    })();
+}
+
+function updatePdfTiles() {
+    if (!pdfPage || !pdfOperatorAnalysis) return;
+    const viewport = pdfPage.getViewport({ scale: zoom });
+    getTileRenderer().update({ documentId: PDF_URL, page: MAP_PAGE, zoom,
+        width: Math.floor(viewport.width), height: Math.floor(viewport.height),
+        left: viewer.scrollLeft, top: viewer.scrollTop,
+        clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
+        filterKey: detailedPdfFilterSignature(currentPdfFilters()), operationsFilter: getCurrentPdfOperationsFilter(), pdfPage });
+}
+
 async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
-
-    if (
-        !pdfPage
-    )
-        return;
-
-    if (rendering) {
-        renderAfterCurrent = true;
-        return;
-    }
-
-
+    if (!pdfPage) return;
+    const version = ++renderVersion;
     rendering = true;
-
-
-    status.textContent =
-        "Rendu...";
-
-
+    status.textContent = "Rendu...";
     const viewport =
         pdfPage.getViewport({
             scale: zoom
@@ -498,120 +541,81 @@ async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
             centerPdf.y * zoom - viewer.clientHeight / 2));
     }
 
-    const region = calculateRenderRegion({
-        scrollLeft: viewer.scrollLeft, scrollTop: viewer.scrollTop,
-        clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
-        mapWidth, mapHeight, overscanFactor: RENDER_OVERSCAN_FACTOR
-    });
-    if (!region || region.width <= 0 || region.height <= 0) {
-        rendering = false;
-        renderAfterCurrent = false;
-        resolveRenderIdleWaiters();
-        return;
-    }
 
-    canvas.width = region.width;
-    canvas.height = region.height;
-    canvas.style.left = `${region.left}px`;
-    canvas.style.top = `${region.top}px`;
-    canvasRegion = region;
-    renderedRegion = null;
     drawOverlay();
-    let renderSucceeded = false;
-
-
     try {
-
-        const operationsFilter = getCurrentPdfOperationsFilter();
-
-        const renderTask = pdfPage.render({
-
-            canvasContext:
-                context,
-
-            viewport:
-                viewport,
-
-            transform:
-                [1, 0, 0, 1, -region.left, -region.top],
-
-            operationsFilter
-
-        });
-        // PDF.js 6.3.289 exposes only the operation index to operationsFilter.
-        // The public getOperatorList() stream has different indexes, so cache
-        // the exact display list owned by the first, unfiltered render task.
-        pdfRenderOperatorList ??= renderTask._internalRenderTask.operatorList;
-        await renderTask.promise;
-        pdfOperatorAnalysis ??= analyzePdfOperatorList(pdfRenderOperatorList,
-            createPdfOperationClassifier(pdfjsLib.OPS), imageId => {
-                try { return pdfPage.objs.get(imageId); } catch { return null; }
-            });
-        const filterState = currentPdfFilters();
-        if ((!Object.values(filterState.masters).every(Boolean) ||
-            !Object.values(filterState.subgroups).every(Boolean)) && !operationsFilter) {
-            renderAfterCurrent = true;
-        }
-
-        renderedRegion = region;
-        renderSucceeded = true;
-
-
-        zoomIndicator.textContent =
-            `Zoom : ${Math.round(zoom * 100)}%`;
-
-
-        if (nmPerPdfUnit) {
-
-            status.textContent =
-                "Carte prête — calibration chargée";
-
-        }
-
-        else {
-
-            status.textContent =
-                "Carte prête — calibration nécessaire";
-        }
-
-
-        drawOverlay();
-
-    }
-
-    catch (error) {
-
-        console.error(
-            error
-        );
-
-
-        status.textContent =
-            "Erreur de rendu";
-    }
-
-    finally {
-
-        rendering = false;
-        if (renderSucceeded && renderAfterCurrent) {
-            renderAfterCurrent = false;
-            clearTimeout(scrollRenderTimer);
-            queueMicrotask(() => renderMap());
-        } else {
-            renderAfterCurrent = false;
-            if (renderSucceeded) scheduleVisibleRegionRender();
-            resolveRenderIdleWaiters();
-        }
+        await initializePdfRendering();
+        if (version !== renderVersion) return;
+        updatePdfTiles();
+        await getTileRenderer().waitForVisible();
+        if (version !== renderVersion) return;
+        zoomIndicator.textContent = "Zoom : " + Math.round(zoom * 100) + "%";
+        status.textContent = nmPerPdfUnit ? "Carte prête — calibration chargée" : "Carte prête — calibration nécessaire";
+    } catch (error) {
+        console.error(error); status.textContent = "Erreur de rendu";
+    } finally {
+        if (version === renderVersion) rendering = false;
     }
 }
 
 function currentPdfFilters() {
-    return {
-        masters: Object.fromEntries(Object.entries(pdfFilterControls)
-            .map(([family, control]) => [family, control.checked])),
-        subgroups: Object.fromEntries(Object.entries(pdfSubfilterControls)
-            .map(([group, control]) => [group, control.checked]))
+    if (!pdfDetailedFilterState && pdfOperatorAnalysis) {
+        pdfDetailedFilterState = createDetailedPdfFilterState(pdfOperatorAnalysis);
+    }
+    if (!pdfDetailedFilterState) return {
+        masters: { ...DEFAULT_PDF_FILTERS }, subgroups: { ...DEFAULT_PDF_SUBGROUPS },
+        fills: {}, strokes: {}, text: {}
     };
+    pdfDetailedFilterState.masters = Object.fromEntries(Object.entries(pdfFilterControls)
+        .map(([family, control]) => [family, control.checked]));
+    pdfDetailedFilterState.subgroups = Object.fromEntries(Object.entries(pdfSubfilterControls)
+        .map(([group, control]) => [group, control.checked]));
+    return pdfDetailedFilterState;
+}
+
+function initializeDetailedPdfControls(analysis) {
+    pdfDetailedFilterState = createDetailedPdfFilterState(analysis);
+    pdfDetailedFilterState.masters = Object.fromEntries(Object.entries(pdfFilterControls)
+        .map(([family, control]) => [family, control.checked]));
+    pdfDetailedFilterState.subgroups = Object.fromEntries(Object.entries(pdfSubfilterControls)
+        .map(([group, control]) => [group, control.checked]));
+    const containers = {
+        fills: document.getElementById("pdfFillColors"),
+        strokes: document.getElementById("pdfStrokeColors"),
+        text: document.getElementById("pdfTextColors")
+    };
+    for (const kind of Object.keys(containers)) {
+        const counts = analysis.paintCounts[kind];
+        const container = containers[kind];
+        const controls = pdfColorControls[kind];
+        container.replaceChildren();
+        controls.clear();
+        const colors = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+        for (const color of colors) {
+            const row = document.createElement("label");
+            row.className = "pdfColorRow";
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = true;
+            checkbox.dataset.color = color;
+            const swatch = document.createElement("span");
+            swatch.className = "pdfColorSwatch";
+            swatch.style.backgroundColor = color;
+            swatch.setAttribute("aria-hidden", "true");
+            const hex = document.createElement("code");
+            hex.textContent = color;
+            const count = document.createElement("span");
+            count.className = "pdfColorCount";
+            count.textContent = String(counts[color]);
+            row.append(checkbox, swatch, hex, count);
+            container.append(row);
+            controls.set(color, checkbox);
+            checkbox.addEventListener("change", () => {
+                pdfDetailedFilterState[kind][color] = checkbox.checked;
+                rerenderPdfFilters();
+            });
+        }
+    }
 }
 
 function getPdfOperatorAnalysis() {
@@ -623,13 +627,14 @@ function getPdfOperatorAnalysis() {
 
 function getCurrentPdfOperationsFilter() {
     const enabled = currentPdfFilters();
-    if (Object.values(enabled.masters).every(Boolean) && Object.values(enabled.subgroups).every(Boolean)) return null;
     if (!pdfOperatorAnalysis) return null;
-    const { families, subgroups } = getPdfOperatorAnalysis();
-    return createPdfOperationsFilter(families, enabled.masters, subgroups, enabled.subgroups);
+    return createDetailedPdfOperationsFilter(pdfOperatorAnalysis, enabled);
 }
 
 window.MyNavAIPdfDiagnostics = Object.freeze({
+    tiles: () => getTileRenderer().diagnostics(),
+    waitForTiles: () => getTileRenderer().waitForIdle(),
+    clearTileCache: () => getTileRenderer().clearTileCache(),
     async summarizePage3() {
         if (!pdfPage) throw new Error("La page PDF 3 n'est pas encore chargÃ©e");
         await waitForRenderIdle();
@@ -643,32 +648,16 @@ window.MyNavAIPdfDiagnostics = Object.freeze({
     }
 });
 
-function waitForRenderIdle() {
-    if (!rendering && !renderAfterCurrent) return Promise.resolve();
-    return new Promise(resolve => renderIdleWaiters.push(resolve));
+async function waitForRenderIdle() {
+    if (pdfInitialization) await pdfInitialization;
+    if (tileRenderer) await tileRenderer.waitForVisible();
 }
 
-function resolveRenderIdleWaiters() {
-    for (const resolve of renderIdleWaiters.splice(0)) resolve();
-}
-
-function scheduleVisibleRegionRender() {
-    if (!pdfPage) return;
-    if (regionContainsViewport(renderedRegion, viewer.scrollLeft, viewer.scrollTop,
-        viewer.clientWidth, viewer.clientHeight)) return;
-    clearTimeout(scrollRenderTimer);
-    scrollRenderTimer = setTimeout(() => renderMap(), SCROLL_RENDER_DELAY_MS);
-}
-
+function scheduleVisibleRegionRender() { updatePdfTiles(); }
 viewer.addEventListener("scroll", scheduleVisibleRegionRender, { passive: true });
 window.addEventListener("resize", scheduleVisibleRegionRender);
 
-function rerenderPdfFilters() {
-    renderedRegion = null;
-    clearTimeout(scrollRenderTimer);
-    if (rendering) renderAfterCurrent = true;
-    else renderMap();
-}
+function rerenderPdfFilters() { renderMap(); }
 
 for (const [family, control] of Object.entries(pdfFilterControls)) {
     control.checked = DEFAULT_PDF_FILTERS[family];
@@ -799,7 +788,6 @@ async function centerRouteViewport({ waitForMap = false } = {}) {
     if (waitForMap && mapLoadPromise) await mapLoadPromise;
     await waitForRenderIdle();
     if (!pdfPage || !waypoints.length) return;
-    clearTimeout(scrollRenderTimer);
     let fit = routeViewportFit(waypoints, viewer.clientWidth, viewer.clientHeight, MIN_ZOOM, MAX_ZOOM);
     if (!fit) return;
     zoom = fit.zoom;
@@ -1054,6 +1042,7 @@ function finishCalibration(points) {
     calibrationPoints = parsed.points;
     calibrationDocument = parsed.document;
     geographicTransform = parsed.transform;
+    measurement.clear();
     calibrationMode = false;
     calibrationDraft = [];
     calibrationDirty = true;
@@ -1598,6 +1587,7 @@ fuelConsumption.addEventListener("input", () => {
 });
 
 function drawOverlay() {
+    measurement.render();
 
     overlay.innerHTML =
         "";
@@ -2378,6 +2368,7 @@ loadRouteButton.addEventListener("click", () => routeAction(async () => {
         cumulativeDistance: null,
         time: "--:--"
     }));
+    measurement.clear();
     if (route.selectedAircraftId === null) clearAircraftSelection();
     if (profile) applyAircraftProfile(route.selectedAircraftId, profile);
     if (!selectedAircraftFilename) {
@@ -2740,8 +2731,7 @@ async function zoomMapWheel(event) {
             if (!request) continue;
             if (request.zoom === zoom || waypointDrag.isActive()) continue;
             zoom = request.zoom;
-            clearTimeout(scrollRenderTimer);
-            await renderMap({ cursorAnchor: request });
+                    await renderMap({ cursorAnchor: request });
         }
     } finally { wheelZoomRunning = false; }
 }
@@ -2749,6 +2739,7 @@ window.addEventListener('pointerdown', () => { pendingWheelZoom = null; }, true)
 window.addEventListener('keydown', event => { if (event.key === 'Escape') pendingWheelZoom = null; });
 
 installMapInteraction({ surface: mapContainer, viewer,
+    measurement, measureButton: document.getElementById('mapMeasure'),
     menu: document.getElementById('mapContextMenu'),
     createButton: document.getElementById('mapCreateWaypoint'), waypointDrag,
     enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,

@@ -223,15 +223,13 @@ test("PDF filter toggle rerenders the tile without changing viewport or waypoint
     controls.images.checked = false;
     controls.images.handlers.change();
     assert.equal(subcontrols["image-tiles"].disabled, true);
-    assert.equal(context.renderedRegion, null);
     assert.equal(context.renderCalls, 1);
     assert.equal(context.zoom, 4.5);
     assert.deepEqual(context.viewer, { scrollLeft: 321, scrollTop: 654 });
     assert.deepEqual(context.waypoints, waypoints);
     context.rendering = true;
     controls.text.handlers.change();
-    assert.equal(context.renderCalls, 1);
-    assert.equal(context.renderAfterCurrent, true);
+    assert.equal(context.renderCalls, 2);
     controls.images.checked = true;
     context.rendering = false;
     controls.images.handlers.change();

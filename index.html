@@ -23,27 +23,48 @@
     <button id="zoomReset">100%</button>
     <button id="centerRoute">Centrer sur la route</button>
     <details id="pdfDisplayFilters">
-        <summary>Affichage PDF</summary>
+        <summary>FILTRE PDF</summary>
         <div class="pdfFilterMenu">
             <label class="pdfFilterMaster" title="Images raster intÃ©grÃ©es au PDF"><input id="pdfFilterImages" type="checkbox" checked> Images</label>
-            <div class="pdfFilterSubgroups">
-                <label><input id="pdfSubImageTiles" type="checkbox" checked> Fond raster principal</label>
-                <label><input id="pdfSubImageLarge" type="checkbox" checked> Raster secondaire</label>
-            </div>
+            <details class="pdfFilterNested">
+                <summary>Types d’images</summary>
+                <div class="pdfFilterSubgroups">
+                    <label><input id="pdfSubImageTiles" type="checkbox" checked> Fond raster principal</label>
+                    <label><input id="pdfSubImageLarge" type="checkbox" checked> Raster secondaire</label>
+                </div>
+            </details>
             <label class="pdfFilterMaster" title="Lignes, polygones, remplissages et tracÃ©s vectoriels"><input id="pdfFilterVectors" type="checkbox" checked> Vecteurs</label>
-            <div class="pdfFilterSubgroups">
-                <label><input id="pdfSubVectorNeutral" type="checkbox" checked> Noir / gris</label>
-                <label><input id="pdfSubVectorBlue" type="checkbox" checked> Bleu / cyan</label>
-                <label><input id="pdfSubVectorRed" type="checkbox" checked> Magenta / rouge</label>
-                <label><input id="pdfSubVectorGreen" type="checkbox" checked> Vert</label>
-                <label><input id="pdfSubVectorOther" type="checkbox" checked> Autres vecteurs</label>
-            </div>
+            <details class="pdfFilterNested">
+                <summary>Remplissages</summary>
+                <div id="pdfFillColors" class="pdfFilterColorList"></div>
+            </details>
+            <details class="pdfFilterNested">
+                <summary>Traits</summary>
+                <div id="pdfStrokeColors" class="pdfFilterColorList"></div>
+            </details>
+            <details class="pdfFilterNested pdfFilterSimplified">
+                <summary>Groupes simplifiés</summary>
+                <div class="pdfFilterSubgroups">
+                    <label><input id="pdfSubVectorNeutral" type="checkbox" checked> Noir / gris</label>
+                    <label><input id="pdfSubVectorBlue" type="checkbox" checked> Bleu / cyan</label>
+                    <label><input id="pdfSubVectorRed" type="checkbox" checked> Magenta / rouge</label>
+                    <label><input id="pdfSubVectorGreen" type="checkbox" checked> Vert</label>
+                    <label><input id="pdfSubVectorOther" type="checkbox" checked> Autres vecteurs</label>
+                </div>
+            </details>
             <label class="pdfFilterMaster" title="Textes et glyphes dessinÃ©s par le PDF"><input id="pdfFilterText" type="checkbox" checked> Textes</label>
-            <div class="pdfFilterSubgroups">
-                <label><input id="pdfSubTextNeutral" type="checkbox" checked> Texte noir / gris</label>
-                <label><input id="pdfSubTextBlueGreen" type="checkbox" checked> Texte bleu / vert</label>
-                <label><input id="pdfSubTextWarm" type="checkbox" checked> Texte rouge / brun</label>
-            </div>
+            <details class="pdfFilterNested">
+                <summary>Couleurs</summary>
+                <div id="pdfTextColors" class="pdfFilterColorList"></div>
+            </details>
+            <details class="pdfFilterNested pdfFilterSimplified">
+                <summary>Groupes simplifiés</summary>
+                <div class="pdfFilterSubgroups">
+                    <label><input id="pdfSubTextNeutral" type="checkbox" checked> Texte noir / gris</label>
+                    <label><input id="pdfSubTextBlueGreen" type="checkbox" checked> Texte bleu / vert</label>
+                    <label><input id="pdfSubTextWarm" type="checkbox" checked> Texte rouge / brun</label>
+                </div>
+            </details>
             <label class="pdfFilterMaster" title="Autres opÃ©rations graphiques PDF non classÃ©es"><input id="pdfFilterOther" type="checkbox" checked> Autres</label>
         </div>
     </details>
@@ -231,10 +252,11 @@
     </aside>
 
     <main id="viewer">
-      <div id="mapContainer"><canvas id="pdfCanvas"></canvas><svg id="waypointOverlay"></svg></div>
+      <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg></div>
       <div id="mapContextMenu" role="menu" aria-label="Carte" hidden>
         <button id="mapCreateWaypoint" type="button" role="menuitem">Créer un waypoint</button>
         <button type="button" role="menuitem" disabled title="Disponible ultérieurement">Créer un POI</button>
+        <button id="mapMeasure" type="button" role="menuitem">Mesurer</button>
       </div>
     </main>
 

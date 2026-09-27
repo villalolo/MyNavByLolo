@@ -80,6 +80,15 @@ test("page 3 operator families match the inspected PDF.js 6.3.289 stream", async
         assert.equal(summary.operations.constructPath, 52845);
         assert.equal(summary.operations.paintImageXObject, 5840);
         assert.equal(summary.operations.showText, 5471);
+        const analysis = filter.analyzePdfOperatorList(operatorList,
+            filter.createPdfOperationClassifier(OPS));
+        assert.deepEqual({ fills: Object.keys(analysis.paintCounts.fills).length,
+            fillPaints: Object.values(analysis.paintCounts.fills).reduce((sum, count) => sum + count, 0),
+            strokes: Object.keys(analysis.paintCounts.strokes).length,
+            strokePaints: Object.values(analysis.paintCounts.strokes).reduce((sum, count) => sum + count, 0),
+            textColors: Object.keys(analysis.paintCounts.text).length,
+            textPaints: Object.values(analysis.paintCounts.text).reduce((sum, count) => sum + count, 0) },
+        { fills: 28, fillPaints: 16599, strokes: 20, strokePaints: 30139, textColors: 15, textPaints: 5471 });
     } finally {
         await task.destroy();
     }

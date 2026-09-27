@@ -1,0 +1,69 @@
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "Bezier - Candi",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 80,
+  "fuelConsumptionLph": 15,
+  "windDirectionTrueDeg": 130,
+  "windSpeedKt": 15,
+  "magneticDeclinationDeg": 2.1,
+  "timerIntervalMinutes": 1,
+  "reverseRoute": false,
+  "includeReturnFuel": false,
+  "selectedAircraftId": "OL.json",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
+  "timerStartWaypointId": "a3247042-875e-4d20-8c24-6d65f664a6bf",
+  "waypoints": [
+    {
+      "id": "a3247042-875e-4d20-8c24-6d65f664a6bf",
+      "name": "LFMU-Beziers",
+      "altitude": 56,
+      "altitudeReference": "AMSL",
+      "x": 534.35,
+      "y": 1497.1
+    },
+    {
+      "id": "03ae3293-893e-450f-a771-3a9526ae14fe",
+      "name": "Mili - 800ft max",
+      "altitude": 800,
+      "altitudeReference": "QNH",
+      "x": 693.8363027461486,
+      "y": 1412.3027461486936
+    },
+    {
+      "id": "7cb74bf2-dba8-4063-9af0-05b51305d3c7",
+      "name": "Fin Zone mili 800ft",
+      "altitude": 800,
+      "altitudeReference": "QNH",
+      "x": 823.0841955793703,
+      "y": 1349.4172806430001
+    },
+    {
+      "id": "5c67953b-d948-45c5-a30e-1378beb1d692",
+      "name": "SF - CTR LFMT",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "x": 947.0782049564635,
+      "y": 1301.106137977227
+    },
+    {
+      "id": "b6ef860e-9067-4b96-9238-53ccd314a887",
+      "name": "ER - Sortie CTR LFMT",
+      "altitude": 1500,
+      "altitudeReference": "QNH",
+      "x": 1215.5,
+      "y": 1173.25
+    },
+    {
+      "id": "de15b069-94b5-46c6-b0c7-5e1e754afee7",
+      "name": "LFNG A/A",
+      "altitude": 5,
+      "altitudeReference": "AMSL",
+      "x": 1189.6,
+      "y": 1132.8
+    }
+  ]
+}

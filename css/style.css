@@ -389,7 +389,12 @@ body {
     background: white;
 }
 
+#pdfCanvas > canvas { position: absolute; pointer-events: none; }
+
 #pdfCanvas {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
     cursor: inherit;
     position: absolute;
     left: 0;
@@ -413,7 +418,8 @@ body {
 
 /* SVG layer exactly over PDF */
 
-#waypointOverlay {
+#waypointOverlay,
+#measurementOverlay {
     position: absolute;
 
     left: 0;
@@ -425,6 +431,24 @@ body {
     overflow: visible;
 
     pointer-events: none;
+}
+
+/* Temporary measurement sits below navigation and is not part of its print SVG. */
+#measurementOverlay { overflow: hidden; }
+#measurementOverlay polyline {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+}
+#measurementOverlay circle { fill: var(--accent); stroke: var(--text-primary); stroke-width: 1.5; }
+#measurementOverlay text {
+    fill: var(--text-primary);
+    stroke: var(--bg-panel);
+    stroke-width: 4;
+    stroke-linejoin: round;
+    paint-order: stroke;
+    font: bold 13px Arial, sans-serif;
 }
 
 
@@ -876,6 +900,57 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 
 .pdfFilterSubgroups { border-left-color: var(--border); }
+
+.pdfFilterMenu {
+    box-sizing: border-box;
+    min-width: 280px;
+    max-width: min(380px, calc(100vw - 24px));
+    max-height: min(75vh, 680px);
+    overflow: auto;
+    scrollbar-width: thin;
+}
+
+.pdfFilterNested {
+    margin: 2px 0 4px 18px;
+    border-left: 1px solid var(--border-subtle);
+    padding-left: 8px;
+}
+
+.pdfFilterNested > summary {
+    padding: 3px 0;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+    user-select: none;
+}
+
+.pdfFilterNested[open] > summary { color: var(--text-primary); }
+.pdfFilterSimplified { margin-bottom: 6px; }
+.pdfFilterColorList { padding: 2px 0 5px; }
+
+.pdfFilterColorList .pdfColorRow {
+    display: grid;
+    grid-template-columns: 16px 15px 1fr auto;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    padding: 1px 3px;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.pdfColorRow input { margin: 0; }
+.pdfColorSwatch {
+    width: 13px;
+    height: 13px;
+    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    border-radius: 2px;
+    box-sizing: border-box;
+}
+.pdfColorRow code { color: var(--text-primary); font: inherit; }
+.pdfColorCount { color: var(--text-muted); text-align: right; }
 
 dialog {
     color: var(--text-primary);

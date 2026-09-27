@@ -6,7 +6,7 @@ export function mapPointToPdf(event, rect, zoom) {
 }
 
 export function installMapInteraction({ surface, viewer, menu, createButton, toPdf,
-    enabled, waypointDrag, zoomWheel, createWaypoint, host = window }) {
+    enabled, waypointDrag, zoomWheel, createWaypoint, measurement = null, measureButton = null, host = window }) {
     let pan = null, contextPoint = null;
     const dismiss = () => { menu.hidden = true; contextPoint = null; };
     const finish = () => {
@@ -38,7 +38,14 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
         viewer.scrollLeft = pan.left - dx;
         viewer.scrollTop = pan.top - dy;
     });
-    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    surface.addEventListener('pointerup', event => {
+        if (pan?.id !== event.pointerId) return;
+        const click = event.button === 0 && !pan.dragging && enabled() &&
+            Math.hypot(event.clientX - pan.x, event.clientY - pan.y) < MAP_DRAG_THRESHOLD;
+        finish();
+        if (click && measurement?.state.active) measurement.add(toPdf(event));
+    });
+    for (const name of ['pointercancel', 'lostpointercapture']) {
         surface.addEventListener(name, event => { if (pan?.id === event.pointerId) finish(); });
     }
     surface.addEventListener('wheel', event => {
@@ -61,6 +68,13 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
         const point = contextPoint;
         dismiss();
         if (point) createWaypoint(point);
+    });
+    measureButton?.addEventListener('click', () => {
+        const point = contextPoint;
+        dismiss();
+        if (!point) return;
+        if (measurement.state.active) measurement.clear();
+        else measurement.start(point);
     });
     host.addEventListener('pointerdown', event => { if (!menu.contains(event.target)) dismiss(); }, true);
     host.addEventListener('contextmenu', event => { if (!surface.contains(event.target)) dismiss(); }, true);

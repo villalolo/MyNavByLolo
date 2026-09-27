@@ -1,0 +1,53 @@
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "Candi-Mat Aero",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 80.99352051835852,
+  "fuelConsumptionLph": 15,
+  "windDirectionTrueDeg": 0,
+  "windSpeedKt": 10.79913606911447,
+  "magneticDeclinationDeg": 2.1,
+  "timerIntervalMinutes": 1,
+  "reverseRoute": false,
+  "includeReturnFuel": false,
+  "selectedAircraftId": "OL.json",
+  "speedUnit": "km/h",
+  "distanceUnit": "km",
+  "timerStartWaypointId": "e6342717-d268-4414-ad58-79be66053d9d",
+  "waypoints": [
+    {
+      "id": "e6342717-d268-4414-ad58-79be66053d9d",
+      "name": "LFNG",
+      "altitude": 5,
+      "altitudeReference": "AMSL",
+      "x": 1192,
+      "y": 1140.6
+    },
+    {
+      "id": "0a01d56c-cb57-457f-bedd-1bf6a0bff18e",
+      "name": "WP4",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "x": 1265.17248,
+      "y": 1150.81216
+    },
+    {
+      "id": "4b7e59c9-78a0-4234-b226-7eb649054aa5",
+      "name": "AM",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "x": 1300.23424,
+      "y": 1195.04896
+    },
+    {
+      "id": "e70f2847-c2df-4974-b2c5-babf5174c624",
+      "name": "LFMT",
+      "altitude": 5,
+      "altitudeReference": "AMSL",
+      "x": 1122.63168,
+      "y": 1197.99808
+    }
+  ]
+}
