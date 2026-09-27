@@ -160,7 +160,7 @@ test('printed legs pair effective origins and destinations in both directions an
                 assert.equal(waypoint.children[4].textContent, '');
                 assert.equal(waypoint.children[4].className, 'navigationHandwritingCell navigationRadioCell');
                 assert.equal(waypoint.children[5].textContent,
-                    require('../js/waypoint-altitude.mjs').formatWaypointAltitude(wp.altitude, wp.altitudeReference));
+                    `${require('../js/waypoint-altitude.mjs').formatWaypointAltitude(wp.altitude, wp.altitudeReference)} (QNH = ${wp.qnh ?? 1013.25} hPa)`);
                 if (i === points.length - 1) return;
                 const leg = rows[i * 2 + 1];
                 assert.equal(leg.className, 'navigationLegRow');
@@ -377,11 +377,13 @@ function client(base, legacy = null) {
     element("windDirection").value = "0";
     element("windSpeed").value = "0";
     element("magneticDeclination").value = "0";
+    element("waypointQnh").value = "1013.25";
     const source = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
     const centerSnapshots = [];
     let context;
-    context = vm.createContext({
+        context = vm.createContext({
         ...navigationSheet, ...fuelPlan, ...windNavigation, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
+        ...require("../js/waypoint-altitude.mjs"),
         document: { getElementById: element, createElement: () => ({ textContent: "", children: [], appendChild(child) { this.children.push(child); } }) },
         Option: function(text, value, defaultSelected, selected) { return { textContent: text, value, selected }; },
         fetch: (url, options) => fetch(base + url, options),
@@ -451,9 +453,9 @@ test('RADIO stays blank and printing adds no route or waypoint persistence field
     await ui.click('saveRoute');
     const filename = ui.element('savedRoutes').value;
     const stored = JSON.parse(fs.readFileSync(path.join(f.directory, filename), 'utf8'));
-    assert.doesNotMatch(JSON.stringify(stored), /"[^"\n]*(?:radio|frequency|atis|clearance|horametre|horameter|qnh|sunset)[^"\n]*"\s*:/i);
+    assert.doesNotMatch(JSON.stringify(stored), /"[^"\n]*(?:radio|frequency|atis|clearance|horametre|horameter|sunset)[^"\n]*"\s*:/i);
     for (const wp of stored.waypoints)
-        assert.deepEqual(Object.keys(wp).sort(), ['altitude', 'altitudeReference', 'id', 'name', 'x', 'y']);
+        assert.deepEqual(Object.keys(wp).sort(), ['altitude', 'altitudeReference', 'id', 'name', 'qnh', 'x', 'y']);
     await ui.click('loadRoute');
     ui.context.window.handlers.beforeprint();
     assert.ok(ui.element('printWaypointRows').children.filter(row => row.className === 'navigationWaypointRow')
@@ -625,7 +627,7 @@ const rows = ui.element("printWaypointRows").children.filter(row => row.classNam
     for (const row of rows) {
         assert.equal(row.children.length, 8);
         assert.equal(row.children[4].textContent, "");
-        assert.equal(row.children[5].textContent, "2500 ft AMSL");
+        assert.equal(row.children[5].textContent, "2500 ft AMSL (QNH = 1013.25 hPa)");
     }
     ui.element("windSpeed").value = "0";
     ui.element("windSpeed").handlers.input();
@@ -849,7 +851,8 @@ test("return print follows effective navigation, altitude and units with a retur
     assert.equal(ui.element("printReturnRoute").hidden, false);
     const rows = ui.element("printWaypointRows").children.filter(row => row.className.includes("navigationWaypointRow"));
     assert.deepEqual(rows.map(row => [row.children[1].textContent, row.children[5].textContent]),
-        [["C", "800 ft QFE"], ["B", "FL065"], ["A", "2500 ft QNH"]]);
+        [["C", "800 ft QFE (QNH = 1013.25 hPa)"], ["B", "FL065 (QNH = 1013.25 hPa)"],
+            ["A", "2500 ft QNH (QNH = 1013.25 hPa)"]]);
     const effective = ui.context.getEffectiveWaypoints();
     assert.equal(rows[0].children[6].textContent, effective[0].time);
     assert.equal(rows.at(-1).children[6].textContent, effective.at(-1).time);
@@ -1041,6 +1044,7 @@ test("return sidebar edits the displayed UUID and position updates preserve its 
         openWaypointEditor(wp) { ui.context.editingWaypointId = wp.id; },
         waypointForm: ui.element("waypointForm"), waypointName: ui.element("waypointName"),
         waypointAltitude: ui.element("waypointAltitude"), waypointAltitudeReference: ui.element("waypointAltitudeReference"),
+        waypointQnhInput: ui.element("waypointQnh"),
         waypointAltitudeError: ui.element("waypointAltitudeError"), dialog: { close() {} }
     });
     vm.runInContext(source.slice(source.indexOf("function updateWaypointList()"), source.indexOf("let routeTimer =")), ui.context);
@@ -1055,10 +1059,12 @@ test("return sidebar edits the displayed UUID and position updates preserve its 
     ui.element("waypointName").value = "Edited C";
     ui.element("waypointAltitude").value = "3500";
     ui.element("waypointAltitudeReference").value = "AMSL";
+    ui.element("waypointQnh").value = "1007";
     ui.element("waypointForm").handlers.submit({ preventDefault() {} });
     assert.deepEqual(ui.context.waypoints.slice(0, 2), untouched);
     assert.equal(ui.context.waypoints[2].name, "Edited C");
     assert.equal(ui.context.getEffectiveWaypoints()[0].altitudeReference, "AMSL");
+    assert.equal(ui.context.getEffectiveWaypoints()[0].qnh, 1007);
     assert.match(list.children[0].innerHTML, /3500 ft AMSL/);
     const displayed = ui.context.getEffectiveWaypoints()[0];
     const stored = ui.context.waypoints.find(wp => wp.id === displayed.id);
@@ -1241,7 +1247,7 @@ test("fuel consumption round-trips in route files, derived fuel is omitted, lega
 test("structured waypoint altitude round-trips and legacy altitude loads without an invented reference", async t => {
     const f = await fixture(t);
     const structured = { ...route("Vertical references"), waypoints: [
-        { name: "QNH", altitude: 2500, altitudeReference: "QNH", x: 208, y: 1277 },
+        { name: "QNH", altitude: 2500, altitudeReference: "QNH", qnh: 1007, x: 208, y: 1277 },
         { name: "QFE", altitude: 800, altitudeReference: "QFE", x: 207, y: 1000 },
         { name: "FL", altitude: 65, altitudeReference: "FL", x: 207, y: 645 },
         { name: "AMSL", altitude: 3500, altitudeReference: "AMSL", x: 300, y: 645 },
@@ -1250,13 +1256,19 @@ test("structured waypoint altitude round-trips and legacy altitude loads without
     ] };
     const saved = await f.save(structured);
     assert.equal(saved.status, 200);
-    assert.deepEqual((await f.request("/api/routes/" + saved.data.filename)).data, structured);
+    assert.deepEqual((await f.request("/api/routes/" + saved.data.filename)).data,
+        { ...structured, waypoints: structured.waypoints.map(wp => ({ ...wp, qnh: wp.qnh ?? 1013.25 })) });
 
     const legacy = await f.save(route("Legacy vertical"));
     assert.equal(legacy.status, 200);
     const loadedLegacy = (await f.request("/api/routes/" + legacy.data.filename)).data;
     assert.deepEqual(loadedLegacy.waypoints.map(wp => [wp.altitude, wp.altitudeReference]),
         [[2000, null], [2500, null]]);
+    assert.deepEqual(loadedLegacy.waypoints.map(wp => wp.qnh), [1013.25, 1013.25]);
+    for (const qnh of [0, "1007", 1200]) {
+        const invalid = { ...structured, waypoints: [{ ...structured.waypoints[0], qnh }] };
+        assert.equal((await f.save(invalid)).status, 422);
+    }
 
     for (const waypoint of [
         { name: "Bad", altitude: "2500", altitudeReference: "QNH", x: 1, y: 1 },
@@ -1595,7 +1607,7 @@ test("saved route preserves inserted waypoint array order with structured altitu
     assert.deepEqual(loaded.waypoints.map(point => point.name), ["Départ", "WPX", "WP2", "Arrivée"]);
     assert.deepEqual(Object.keys(loaded).sort(),
         ["format", "fuelConsumptionLph", "map", "name", "page", "speedKt", "version", "waypoints"].sort());
-    assert.deepEqual(Object.keys(loaded.waypoints[1]).sort(), ["altitude", "altitudeReference", "name", "x", "y"].sort());
+    assert.deepEqual(Object.keys(loaded.waypoints[1]).sort(), ["altitude", "altitudeReference", "name", "qnh", "x", "y"].sort());
 });
 
 async function contextAircraft(f, name, speedKt, fuelConsumptionLph) {

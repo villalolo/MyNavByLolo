@@ -1,4 +1,8 @@
 export const ALTITUDE_REFERENCES = Object.freeze(["QNH", "QFE", "FL", "AMSL", "ASFC"]);
+export const DEFAULT_WAYPOINT_QNH_HPA = 1013.25;
+export function isValidWaypointQnh(value) { return Number.isFinite(value) && value >= 800 && value <= 1100; }
+export function waypointQnh(value) { return value === undefined || value === null ? DEFAULT_WAYPOINT_QNH_HPA : value; }
+export function formatWaypointQnh(value) { return `QNH = ${waypointQnh(value)} hPa`; }
 
 export function isValidAltitude(value) {
     return value === null || Number.isFinite(value);

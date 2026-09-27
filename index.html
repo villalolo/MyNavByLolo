@@ -112,6 +112,8 @@
           <select id="savedRoutes"><option value="">-- Choisir une route --</option></select>
           <div class="routeButtons"><button id="loadRoute">Charger</button><button id="deleteRoute">Supprimer</button></div>
           <div id="routeStorageStatus" role="status"></div>
+          <div id="siaDataStatus" role="status" aria-live="polite" data-state="loading">Données SIA : en attente</div>
+          <details id="siaDataDetails"><summary>État détaillé SIA</summary><pre id="siaSourceInfo"></pre></details>
           <details>
             <summary>Importer des routes</summary>
             <p>Les anciennes routes du navigateur sont conservées.</p>
@@ -306,6 +308,7 @@
         </tr></thead>
         <tbody id="printWaypointRows"></tbody>
     </table>
+    <p id="printAirspaceLegend" hidden>* Limite verticale à confirmer (terrain ou référence de pression).</p>
     <table class="printAtis printAtisArrival" aria-label="Informations ARRIVÉE">
         <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>
         <tbody>
@@ -343,6 +346,10 @@
             </span>
         </label>
         <p id="waypointAltitudeError" role="alert"></p>
+
+        <label>QNH (hPa)
+            <input id="waypointQnh" type="number" min="800" max="1100" step="0.01" value="1013.25" required>
+        </label>
 
         <label for="waypointInsertion">
             Insérer

@@ -631,6 +631,8 @@ body {
     display: none;
 }
 
+#printAirspaceLegend { font-size: 7pt; margin: 1mm 0 0; }
+
 #aircraftPanel > input, #savedAircraft {
     width: 100%;
     box-sizing: border-box;
@@ -873,9 +875,16 @@ input[type="checkbox"] { accent-color: var(--accent); }
 #calibrationMessage:not(:empty),
 #routeStorageStatus:not(:empty),
 #migrationStatus:not(:empty),
+#siaDataStatus:not(:empty),
 #aircraftStorageStatus:not(:empty) {
     color: var(--text-secondary);
 }
+
+#siaDataStatus[data-state="error"] { color: var(--danger); }
+#siaDataStatus[data-state="loading"] { color: var(--warning); }
+#siaDataStatus[data-state="ready"] { color: var(--text-muted); font-size: 0.75rem; }
+#siaDataDetails { color: var(--text-muted); font-size: 0.75rem; }
+#siaSourceInfo { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 
 #viewer {
     background: var(--bg-app);
@@ -1071,9 +1080,19 @@ dialog legend { color: var(--text-secondary); }
         font-weight: 400;
         color: #333;
     }
+    .navigationPrintTable td.navigationRadioCell {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+        line-height: 1.05;
+        font-size: 6.5pt;
+        font-weight: 700;
+    }
     .navigationPrintTable .navigationAltitudeCell {
         white-space: normal;
-        overflow-wrap: normal;
+        overflow-wrap: anywhere;
+        font-size: 6.5pt;
+        line-height: 1.05;
+        font-weight: 700;
     }
     .navigationPrintTable .navigationCompactCell {
         padding-left: 0.5mm;

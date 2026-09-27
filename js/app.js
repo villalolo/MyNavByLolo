@@ -18,10 +18,15 @@ import { zoomCenterPosition, canvasPointToPdf }
     from "./viewport-render.mjs";
 import { APPEND_WAYPOINT, waypointInsertionChoices, insertWaypoint, effectiveRouteOrder }
     from "./waypoint-order.mjs";
-import { formatWaypointAltitude, parseWaypointAltitude, updateWaypointAltitude }
+import { formatWaypointAltitude, parseWaypointAltitude, updateWaypointAltitude,
+    DEFAULT_WAYPOINT_QNH_HPA, isValidWaypointQnh, waypointQnh, formatWaypointQnh }
     from "./waypoint-altitude.mjs";
 import { calculateFuelPlan, formatFuelPlan, calculateAvailablePassengerWeightKg,
     formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
+import { loadSiaModel, serializeSiaStatus } from "./sia-loader.mjs";
+import { boundaryGeoJson } from "./sia-geometry.mjs";
+import { createRouteAirspaceCache, recalculateNavLog, navLogRadioAndAirspace }
+    from "./sia-navlog.mjs";
 import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
     DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList,
     createDetailedPdfFilterState, createDetailedPdfOperationsFilter,
@@ -30,6 +35,48 @@ import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
     "../node_modules/pdfjs-dist/build/pdf.worker.mjs";
+
+let siaModel = null;
+let siaLoadPromise = null;
+let siaRouteCache = typeof createRouteAirspaceCache === "function" ? createRouteAirspaceCache() : null;
+let siaNavLogAnalysis = { legs: [] };
+
+function showSiaStatus(text, state = "") {
+    const element = document.getElementById("siaDataStatus");
+    if (!element) return;
+    element.textContent = text;
+    element.dataset.state = state;
+}
+
+function ensureSiaLoaded({ reload = false } = {}) {
+    if (siaModel && !reload) return Promise.resolve(siaModel);
+    if (siaLoadPromise && !reload) return siaLoadPromise;
+    showSiaStatus("Données SIA : chargement de la paire AIRAC…", "loading");
+    siaLoadPromise = loadSiaModel().then(model => {
+        siaModel = model;
+        siaRouteCache = typeof createRouteAirspaceCache === "function" ? createRouteAirspaceCache() : null;
+        siaNavLogAnalysis = { legs: [] };
+        const info = serializeSiaStatus(model);
+        const sourceInfo = document.getElementById("siaSourceInfo");
+        if (sourceInfo) sourceInfo.textContent = [
+            `AIRAC effectif : ${info.effectiveDate}`,
+            `AIXM : ${info.sources.aixm.filename} · version ${info.sources.aixm.version} · ${info.sources.aixm.bytes} octets`,
+            `XML-SIA : ${info.sources.xmlSia.filename} · version ${info.sources.xmlSia.version} · ${info.sources.xmlSia.bytes} octets`,
+            `Découverte : ${info.discoveryMilliseconds.toFixed(1)} ms · parse + index : ${(info.loadMilliseconds / 1000).toFixed(1)} s`,
+            `Objets : ${info.airspaces} espaces · ${info.parts} composants · ${info.volumes} volumes · ${info.services} services`,
+            `Géométries à interprétation non vérifiée : ${info.diagnostics.unsupportedGeometry} · fréquences XML-SIA sans service résolu : ${info.diagnostics.danglingXmlFrequencyRefs}`
+        ].join("\n");
+        showSiaStatus(`SIA ${info.effectiveDate} · AIXM ${model.metadata.aixm.attributes.version} · XML-SIA ${model.metadata.xmlSia.attributes.Version} · chargé (${(info.loadMilliseconds / 1000).toFixed(1)} s)`, "ready");
+        calculateNavigation();
+        updateWaypointList();
+        return model;
+    }).catch(error => {
+        siaModel = null;
+        showSiaStatus(`Données SIA indisponibles : ${error.message}`, "error");
+        throw error;
+    }).finally(() => { siaLoadPromise = null; });
+    return siaLoadPromise;
+}
 
 
 const PDF_URL =
@@ -110,6 +157,7 @@ const waypointName =
 
 const waypointAltitude =
     document.getElementById("waypointAltitude");
+const waypointQnhInput = document.getElementById("waypointQnh");
 
 const waypointAltitudeReference = document.getElementById("waypointAltitudeReference");
 const waypointAltitudeError = document.getElementById("waypointAltitudeError");
@@ -443,6 +491,7 @@ async function loadMap() {
 
 
     await renderMap();
+    ensureSiaLoaded().catch(error => console.error("SIA load failed", error));
 }
 
 
@@ -950,6 +999,7 @@ function openWaypointEditor(waypoint) {
     saveWaypointButton.textContent = "Enregistrer";
     waypointName.value = waypoint.name;
     waypointAltitude.value = Number.isFinite(waypoint.altitude) ? waypoint.altitude : "";
+    waypointQnhInput.value = waypointQnh(waypoint.qnh);
     waypointAltitudeReference.value = waypoint.altitudeReference || "QNH";
     waypointInsertion.closest("label").hidden = true;
     waypointInsertionError.textContent = "";
@@ -963,6 +1013,7 @@ function prepareNewWaypointDialog() {
     waypointDialogTitle.textContent = "Nouveau waypoint";
     saveWaypointButton.textContent = "Ajouter";
     waypointAltitude.value = "";
+    waypointQnhInput.value = DEFAULT_WAYPOINT_QNH_HPA;
     waypointAltitudeReference.value = "QNH";
     waypointInsertion.closest("label").hidden = false;
     waypointAltitudeError.textContent = "";
@@ -1082,6 +1133,13 @@ waypointForm.addEventListener(
             waypointAltitude.reportValidity();
             return;
         }
+        const enteredQnh = Number(waypointQnhInput.value);
+        if (!waypointQnhInput.value.trim() || !isValidWaypointQnh(enteredQnh)) {
+            waypointQnhInput.setCustomValidity("QNH : nombre de 800 à 1100 hPa requis.");
+            waypointQnhInput.reportValidity();
+            return;
+        }
+        waypointQnhInput.setCustomValidity("");
 
         if (editingWaypointId) {
             const waypoint = waypoints.find(wp => wp.id === editingWaypointId);
@@ -1091,6 +1149,7 @@ waypointForm.addEventListener(
             }
             waypoint.name = waypointName.value.trim();
             updateWaypointAltitude(waypoint, plannedAltitude.altitude, plannedAltitude.altitudeReference);
+            waypoint.qnh = enteredQnh;
             editingWaypointId = null;
             dialog.close();
             calculateNavigation();
@@ -1114,6 +1173,7 @@ waypointForm.addEventListener(
             altitude: plannedAltitude.altitude,
 
             altitudeReference: plannedAltitude.altitudeReference,
+            qnh: enteredQnh,
 
             x:
                 pendingPoint.x,
@@ -1399,6 +1459,8 @@ function calculateNavigation() {
 
     const consumptionLph = Number(fuelConsumption.value);
     refreshTimerMarkers();
+    if (typeof siaModel !== "undefined" && siaModel && typeof recalculateNavLog === "function")
+        siaNavLogAnalysis = recalculateNavLog(siaModel, routeWaypoints, siaRouteCache);
     const fuelError = isValidFuelConsumption(consumptionLph)
         ? "" : "Saisis une consommation finie strictement supérieure à 0 L/h.";
     fuelConsumption.setCustomValidity(fuelError);
@@ -2335,7 +2397,7 @@ saveRouteButton.addEventListener("click", () => routeAction(async () => {
         includeReturnFuel: includeReturnFuel.checked,
         waypoints: waypoints.map(wp => ({
             id: wp.id, name: wp.name, altitude: wp.altitude ?? null,
-            altitudeReference: wp.altitudeReference ?? null, x: wp.x, y: wp.y
+            altitudeReference: wp.altitudeReference ?? null, qnh: waypointQnh(wp.qnh), x: wp.x, y: wp.y
         }))
     });
     if (!result) return;
@@ -2362,6 +2424,7 @@ loadRouteButton.addEventListener("click", () => routeAction(async () => {
         name: wp.name,
         altitude: wp.altitude ?? wp.altitudeFt ?? null,
         altitudeReference: wp.altitudeReference ?? null,
+        qnh: waypointQnh(wp.qnh),
         x: wp.x,
         y: wp.y,
         legDistance: null,
@@ -2434,7 +2497,7 @@ async function importRoutes(data) {
                 magneticDeclinationDeg: legacy?.magneticDeclinationDeg ?? 0,
                 waypoints: Array.isArray(legacy?.waypoints) ? legacy.waypoints.map(wp => ({
                     name: wp?.name, altitude: wp?.altitude ?? wp?.altitudeFt ?? null,
-                    altitudeReference: wp?.altitudeReference ?? null, x: wp?.x, y: wp?.y
+                    altitudeReference: wp?.altitudeReference ?? null, qnh: waypointQnh(wp?.qnh), x: wp?.x, y: wp?.y
                 })) : null
             };
             const result = await persistRoute(route);
@@ -2617,6 +2680,7 @@ function prepareNavigationSheet() {
     printPassengerBlock.hidden = passengerDisplay.hidden || !passengerText;
     printPassenger.textContent = printPassengerBlock.hidden ? "" : passengerText;
     printPassenger.className = passengerDisplay.className === "danger" ? "danger" : "";
+    const effectiveWaypoints = getEffectiveWaypoints();
     const sheet = buildNavigationSheetWithUnits({
         name: routeName.value,
         speedKt: canonicalSpeedKt,
@@ -2624,13 +2688,21 @@ function prepareNavigationSheet() {
         windDirectionTrueDeg: windDirection.value,
         windSpeedKt: canonicalWindSpeedKt,
         magneticDeclinationDeg: Number(magneticDeclination.value),
-        waypoints: getEffectiveWaypoints(),
+        waypoints: effectiveWaypoints,
         distanceUnit: distanceUnit.value,
         speedUnit: speedUnit.value,
         totalDistance: totalDistanceElement.textContent,
         totalTime: totalTimeElement.textContent,
         totalFuel: totalFuelElement.textContent
     }, formatFlightTime);
+    const siaPresentation = typeof siaModel !== "undefined" && siaModel &&
+        typeof navLogRadioAndAirspace === "function"
+        ? navLogRadioAndAirspace(siaModel, effectiveWaypoints, siaNavLogAnalysis)
+        : { waypointRadio: effectiveWaypoints.map(() => []), legRadio: [], legAirspace: [] };
+    const { waypointRadio, legRadio, legAirspace } = siaPresentation;
+    const airspaceLegend = document.getElementById("printAirspaceLegend");
+    if (airspaceLegend) airspaceLegend.hidden = !legAirspace.some(entries => entries?.some(entry => entry.endsWith(" *")));
+    const radioCell = index => [...new Set(waypointRadio[index] ?? [])].join("\n");
     for (const [id, text] of Object.entries({
         printRouteName: sheet.name, printSpeed: sheet.speed,
         printNavigationType: includeReturnFuel.checked ? "ALLER-RETOUR" : "ALLER SIMPLE",
@@ -2646,7 +2718,8 @@ function prepareNavigationSheet() {
     for (const [index, values] of sheet.rows.entries()) {
         const row = document.createElement("tr");
         row.className = "navigationWaypointRow";
-        const waypointValues = [values[0], values[1], "F", "A", "", values[2], values[10], values[11]];
+        const waypointValues = [values[0], values[1], "F", "A", radioCell(index),
+            `${values[2]} (${formatWaypointQnh(effectiveWaypoints[index].qnh)})`, values[10], values[11]];
         waypointValues.forEach((value, cellIndex) => {
             const cell = document.createElement("td");
             cell.textContent = value;
@@ -2665,9 +2738,12 @@ function prepareNavigationSheet() {
         if (index < sheet.legRows.length) {
             const legRow = document.createElement("tr");
             legRow.className = "navigationLegRow";
-            ["", ...sheet.legRows[index], "", "", "", ""].forEach(value => {
+            ["", ...sheet.legRows[index], "", "", (legRadio[index] ?? []).join("\n"),
+                (legAirspace[index] ?? []).join(" · ")].forEach((value, cellIndex) => {
                 const cell = document.createElement("td");
                 cell.textContent = value;
+                if (cellIndex === 6) cell.className = "navigationRadioCell";
+                if (cellIndex === 7) cell.className = "navigationAltitudeCell";
                 legRow.appendChild(cell);
             });
             body.appendChild(legRow);
@@ -2690,8 +2766,12 @@ document.getElementById("printNavigation").addEventListener("click", () => {
         status.textContent = "Aucun waypoint à imprimer";
         return;
     }
-    prepareNavigationSheet();
-    window.print();
+    Promise.resolve(typeof ensureSiaLoaded === "function" ? ensureSiaLoaded() : null).then(() => {
+        prepareNavigationSheet();
+        window.print();
+    }).catch(error => {
+        status.textContent = `Données SIA indisponibles : ${error.message}`;
+    });
 });
 
 window.addEventListener("beforeprint", prepareNavigationSheet);
@@ -2760,3 +2840,10 @@ mapLoadPromise = loadMap().catch(error => {
     console.error(error);
     status.textContent = "ERREUR — F12 > Console";
 });
+
+window.MyNavAISiaDiagnostics = {
+    status: () => siaModel ? serializeSiaStatus(siaModel) : { state: siaLoadPromise ? "loading" : "unloaded" },
+    routeAnalysis: () => siaNavLogAnalysis,
+    boundaryGeoJson: identity => siaModel ? boundaryGeoJson(siaModel.boundaries.find(part => part.source?.uid === String(identity))) : null,
+    reload: () => ensureSiaLoaded({ reload: true })
+};

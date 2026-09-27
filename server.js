@@ -6,7 +6,7 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { parseCalibration } = require("./js/geography.mjs");
 const { isValidFuelConsumption } = require("./js/navigation-sheet.mjs");
-const { isValidAltitudeReference } = require("./js/waypoint-altitude.mjs");
+const { isValidAltitudeReference, isValidWaypointQnh, waypointQnh } = require("./js/waypoint-altitude.mjs");
 
 const MAX_BODY = 1024 * 1024;
 const FORMAT = "mynavai-route";
@@ -30,11 +30,76 @@ const STATIC_FILES = new Map([
     ["/js/viewport-render.mjs", ["js/viewport-render.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-order.mjs", ["js/waypoint-order.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-altitude.mjs", ["js/waypoint-altitude.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/sia-loader.mjs", ["js/sia-loader.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/sia-geometry.mjs", ["js/sia-geometry.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/sia-ras.mjs", ["js/sia-ras.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/sia-navlog.mjs", ["js/sia-navlog.mjs", "text/javascript; charset=utf-8"]],
     ["/maps/marseille-2026.pdf", ["maps/marseille-2026.pdf", "application/pdf"]],
     ["/maps/marseille-2026.calibration.json", ["maps/marseille-2026.calibration.json", "application/json"]],
     ["/node_modules/pdfjs-dist/build/pdf.mjs", ["node_modules/pdfjs-dist/build/pdf.mjs", "text/javascript; charset=utf-8"]],
     ["/node_modules/pdfjs-dist/build/pdf.worker.mjs", ["node_modules/pdfjs-dist/build/pdf.worker.mjs", "text/javascript; charset=utf-8"]]
 ]);
+
+function discoverSiaSources(root) {
+    const directory = path.join(root, "SAI db", "export_xml_bd_sia");
+    let names;
+    try { names = fs.readdirSync(directory); }
+    catch { fail(503, `Dossier SIA absent ou inaccessible : ${directory}`); }
+    const candidates = { aixm: [], xmlSia: [] };
+    for (const name of names.filter(value => value.toLowerCase().endsWith(".xml"))) {
+        const fullPath = path.join(directory, name);
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile()) continue;
+        const descriptor = fs.openSync(fullPath, "r");
+        const headerBuffer = Buffer.alloc(131072);
+        let headerLength;
+        try { headerLength = fs.readSync(descriptor, headerBuffer, 0, headerBuffer.length, 0); }
+        finally { fs.closeSync(descriptor); }
+        const prefix = headerBuffer.toString("latin1", 0, headerLength);
+        const rootTag = prefix.match(/<([A-Za-z][\w.-]*)\b([^>]*)>/);
+        if (!rootTag) continue;
+        const attributes = Object.fromEntries([...rootTag[2].matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)].map(m => [m[1], m[3]]));
+        if (rootTag[1] === "AIXM-Snapshot") {
+            const effective = attributes.effective?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+            candidates.aixm.push({ dataset: "aixm", filename: name, effectiveDate: effective ?? null,
+                version: attributes.version ?? null, root: rootTag[1], bytes: stat.size, mtimeMs: stat.mtimeMs });
+        } else if (rootTag[1] === "SiaExport") {
+            const situation = prefix.match(/<Situation\b([^>]*)>/);
+            const situationAttrs = Object.fromEntries([...(situation?.[1] ?? "").matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)].map(m => [m[1], m[3]]));
+            candidates.xmlSia.push({ dataset: "xmlSia", filename: name,
+                effectiveDate: situationAttrs.effDate?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1] ?? null,
+                version: attributes.Version ?? null, root: rootTag[1], bytes: stat.size, mtimeMs: stat.mtimeMs });
+        }
+    }
+    const aixmDates = new Set(candidates.aixm.map(item => item.effectiveDate).filter(Boolean));
+    const siaDates = new Set(candidates.xmlSia.map(item => item.effectiveDate).filter(Boolean));
+    const newestAixm = [...aixmDates].sort().reverse()[0];
+    const newestSia = [...siaDates].sort().reverse()[0];
+    if (newestAixm && newestSia && newestAixm !== newestSia)
+        fail(503, `Dates AIRAC différentes : AIXM ${newestAixm}, XML-SIA ${newestSia}`);
+    const matchingDates = [...aixmDates].filter(date => siaDates.has(date)).sort().reverse();
+    if (!matchingDates.length) fail(503, "AIXM et XML-SIA manquants, sans date effective interne exploitable, ou sans date AIRAC commune");
+    const effectiveDate = matchingDates[0];
+    const selected = {};
+    for (const key of ["aixm", "xmlSia"]) {
+        const matches = candidates[key].filter(item => item.effectiveDate === effectiveDate);
+        if (matches.length !== 1) fail(503, `Sélection SIA ambiguë : ${matches.length} fichiers ${key} pour ${effectiveDate}`);
+        selected[key] = matches[0];
+    }
+    return { state: "ready", effectiveDate, sources: selected };
+}
+
+function streamSiaSource(root, dataset, res) {
+    if (dataset !== "aixm" && dataset !== "xmlSia") fail(400, "Jeu SIA inconnu");
+    const selection = discoverSiaSources(root);
+    const source = selection.sources[dataset];
+    const fullPath = path.join(root, "SAI db", "export_xml_bd_sia", source.filename);
+    res.writeHead(200, { "Content-Type": "application/xml; charset=" + (dataset === "aixm" ? "utf-8" : "iso-8859-1"),
+        "Content-Length": source.bytes, "Cache-Control": "no-store", "X-SIA-Effective-Date": source.effectiveDate,
+        "X-SIA-Source-Version": source.version ?? "", "X-SIA-Filename": encodeURIComponent(source.filename),
+        "X-SIA-Mtime-Ms": String(source.mtimeMs) });
+    fs.createReadStream(fullPath).pipe(res);
+}
 
 function fail(status, message) {
     throw Object.assign(new Error(message), { status });
@@ -141,6 +206,7 @@ function validateRoute(data) {
                 name: validName(wp.name, 20, "Nom de waypoint"),
                 altitude,
                 altitudeReference,
+                qnh: isValidWaypointQnh(waypointQnh(wp.qnh)) ? waypointQnh(wp.qnh) : fail(422, "QNH waypoint invalide (800 à 1100 hPa)"),
                 x: number(wp.x, 0, 2863, "Coordonnée x"),
                 y: number(wp.y, 0, 1871, "Coordonnée y")
             };
@@ -424,6 +490,15 @@ function createServer({ root = __dirname } = {}) {
             catch { fail(400, "URL invalide"); }
             if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
                 fail(400, "Chemin interdit");
+            }
+            if (pathname === "/api/sia/status") {
+                if (req.method !== "GET") fail(405, "MÃ©thode non autorisÃ©e");
+                return json(res, 200, discoverSiaSources(root));
+            }
+            if (pathname === "/api/sia/source") {
+                if (req.method !== "GET") fail(405, "MÃ©thode non autorisÃ©e");
+                const dataset = new URL(req.url, "http://localhost").searchParams.get("dataset");
+                return streamSiaSource(root, dataset, res);
             }
             if (pathname === "/api/aircraft") {
                 if (req.method === "GET") return json(res, 200, listAircraft(root));
