@@ -28,10 +28,37 @@ test('Fv moyen handles unavailable routes and full precision without displayed V
 test("print CSS uses A4 landscape without exposing dark application chrome", () => {
     const css = fs.readFileSync(path.join(__dirname, "../css/style.css"), "utf8");
     assert.match(css, /@page\s*{[^}]*size:\s*A4 landscape;/s);
-    assert.match(css, /@media print\s*{[\s\S]*body > :not\(#navigationPrintSheet\)[\s\S]*display:\s*none !important;/);
+    assert.match(css, /@media print\s*{[\s\S]*body > :not\(#navLogPreview\)[\s\S]*display:\s*none !important;/);
     assert.match(css, /#navigationPrintSheet\s*{[^}]*background:\s*white;[^}]*color:\s*black;/s);
     assert.match(css, /\.navigationPrintTable\s*{[^}]*width:\s*100%;/s);
     assert.match(css, /\.navigationPrintTable tr\s*{[^}]*break-inside:\s*avoid;[^}]*page-break-inside:\s*avoid;/s);
+});
+
+test("NavLog action opens the shared in-app preview and only its toolbar prints", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+    const app = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "../css/style.css"), "utf8");
+    assert.match(html, /id="navLogPreview"[\s\S]*id="navLogPreviewBack"[^>]*>← Retour[\s\S]*id="navLogPreviewPrint"[^>]*>Imprimer/);
+    assert.match(html, /<div id="navLogPreviewContent">\s*<section id="navigationPrintSheet" class="navLogPreviewPage"/);
+    assert.match(app, /function showNavLogPreview\(\)/);
+    assert.match(app, /function hideNavLogPreview\(\)/);
+    assert.match(app, /navLogPreviewPrint"\)\.addEventListener\("click", \(\) => window\.print\(\)\)/);
+    assert.match(app, /prepareNavigationSheet\(\);\s*showNavLogPreview\(\);/);
+    assert.doesNotMatch(app, /prepareNavigationSheet\(\);\s*window\.print\(\);/);
+    assert.match(app, /event\.key === "Escape" && navLogPreviewActive/);
+    assert.match(css, /#navLogPreviewToolbar[\s\S]*position:\s*sticky/);
+    const printCss = css.slice(css.indexOf("@media print"));
+    assert.match(printCss, /body > :not\(#navLogPreview\)[\s\S]*display:\s*none !important;/);
+    assert.match(printCss, /#navLogPreview\s*\{[^}]*display:\s*block !important;/);
+    assert.match(printCss, /#navLogPreviewToolbar\s*\{[^}]*display:\s*none !important;/);
+    assert.match(printCss, /#navigationPrintSheet\s*\{[^}]*transform:\s*none !important;/);
+    assert.match(css, /#navLogPreview #navigationPrintSheet\s*\{[^}]*width:\s*273mm;/);
+    assert.match(css, /#navLogPreviewContent\s*\{[^}]*overflow:\s*auto;[^}]*flex-direction:\s*column;/s);
+    assert.match(css, /#navLogPreviewContent\s*\{[^}]*gap:\s*24px;/s);
+    const fit = app.slice(app.indexOf("function fitNavLogPreviewPage()"), app.indexOf("function hideNavLogPreview()"));
+    assert.match(fit, /navLogPreview\.clientWidth - 48/);
+    assert.doesNotMatch(fit, /availableHeight/);
+    assert.match(fit, /querySelectorAll\("\.navLogPreviewPage"\)/);
 });
 
 test('leg presentation uses individual full precision times, not rounded VS or cumulative time', () => {

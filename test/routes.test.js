@@ -359,7 +359,10 @@ function client(base, legacy = null) {
     const element = id => {
         if (!elements.has(id)) elements.set(id, {
             value: "", checked: false, textContent: "", disabled: false, options: [], files: [], handlers: {}, children: [],
+            hidden: true, style: {}, clientWidth: 1200,
             addEventListener(type, handler) { this.handlers[type] = handler; },
+            focus() {},
+            querySelectorAll(selector) { return selector === ".navLogPreviewPage" ? [element("navigationPrintSheet")] : []; },
             setCustomValidity(message) { this.validationMessage = message; },
             attributes: {},
             setAttribute(key, value) { this.attributes[key] = value; },
@@ -384,7 +387,8 @@ function client(base, legacy = null) {
         context = vm.createContext({
         ...navigationSheet, ...fuelPlan, ...windNavigation, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
         ...require("../js/waypoint-altitude.mjs"),
-        document: { getElementById: element, createElement: () => ({ textContent: "", children: [], appendChild(child) { this.children.push(child); } }) },
+        document: { getElementById: element, body: { classList: { add() {}, remove() {} } }, addEventListener() {},
+            createElement: () => ({ textContent: "", children: [], appendChild(child) { this.children.push(child); } }) },
         Option: function(text, value, defaultSelected, selected) { return { textContent: text, value, selected }; },
         fetch: (url, options) => fetch(base + url, options),
         window: { confirm: () => true, handlers: {}, printCalls: 0,
@@ -1327,6 +1331,9 @@ test("fuel input/speed events and print button use current navigation in waypoin
     ui.element("fuelConsumption").handlers.input();
     assert.equal(ui.element("totalFuel").textContent, "27.0 L");
     await ui.click("printNavigation");
+    assert.equal(ui.element("navLogPreview").hidden, false);
+    assert.equal(ui.context.window.printCalls, 0);
+    await ui.click("navLogPreviewPrint");
     assert.equal(ui.context.window.printCalls, 1);
     let rows = ui.element("printWaypointRows").children.filter(row => row.className.includes("navigationWaypointRow"));
     assert.deepEqual(rows.map(row => row.children[1].textContent), ["Zulu", "Alpha <tag>", "Bravo"]);

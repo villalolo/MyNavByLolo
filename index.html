@@ -264,8 +264,15 @@
 
 </div>
 
-
-<section id="navigationPrintSheet" aria-label="Feuille de navigation">
+<section id="navLogPreview" aria-label="Aperçu du NavLog" hidden>
+    <nav id="navLogPreviewToolbar" aria-label="Actions de l’aperçu">
+        <button id="navLogPreviewBack" type="button">← Retour</button>
+        <div class="navLogPreviewActions">
+            <button id="navLogPreviewPrint" type="button">Imprimer</button>
+        </div>
+    </nav>
+    <div id="navLogPreviewContent">
+<section id="navigationPrintSheet" class="navLogPreviewPage" aria-label="Feuille de navigation">
     <h1>MyNavAI</h1>
     <h2 id="printRouteName"></h2>
     <p id="printReturnRoute" hidden><strong>ROUTE RETOUR</strong></p>
@@ -317,6 +324,8 @@
             <tr class="atisWriting"><th>Clearance</th><td></td><td colspan="3"></td><th>Horamètre</th><td colspan="2"></td><th>Bloc Départ</th><td colspan="2"></td></tr>
         </tbody>
     </table>
+</section>
+    </div>
 </section>
 
 <!-- WAYPOINT DIALOG -->

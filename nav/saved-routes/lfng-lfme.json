@@ -9,39 +9,56 @@
   "windDirectionTrueDeg": 20,
   "windSpeedKt": 13,
   "magneticDeclinationDeg": 2.1,
+  "timerIntervalMinutes": 1,
+  "reverseRoute": false,
+  "includeReturnFuel": false,
+  "selectedAircraftId": "OL.json",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
+  "timerStartWaypointId": "34031a05-bae8-4ed2-945b-e9607b37ffe4",
   "waypoints": [
     {
+      "id": "34031a05-bae8-4ed2-945b-e9607b37ffe4",
       "name": "LFNG",
       "altitude": 5,
       "altitudeReference": "AMSL",
+      "qnh": 1013.25,
       "x": 1200.128,
       "y": 1146.88
     },
     {
+      "id": "2341251a-67b5-4e2e-ad91-339cc0ee633c",
       "name": "Vidourle",
       "altitude": 1000,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1329.664,
       "y": 1034.752
     },
     {
+      "id": "fd3bd4c3-893f-4d1e-a68d-b34ce77f3db6",
       "name": "CTR GARON",
       "altitude": 1000,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1341.828241946698,
       "y": 1024.0033223638472
     },
     {
+      "id": "9c51b745-24c0-4168-8138-ea63177395bf",
       "name": "R8",
       "altitude": 1000,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1481.992602549247,
       "y": 848.5746799536503
     },
     {
+      "id": "90080f0e-962f-4689-853a-175c058c7615",
       "name": "LFME",
       "altitude": 197,
       "altitudeReference": "AMSL",
+      "qnh": 1013.25,
       "x": 1496.7232519119354,
       "y": 820.0061478563154
     }

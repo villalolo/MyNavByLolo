@@ -631,6 +631,156 @@ body {
     display: none;
 }
 
+#navLogPreview[hidden] { display: none; }
+#navLogPreview {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: #18181f;
+    color: #f3f3f5;
+}
+#navLogPreviewToolbar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 52px;
+    padding: 0 18px;
+    background: #202124;
+    border-bottom: 1px solid #30303a;
+}
+#navLogPreviewToolbar button {
+    min-height: 34px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 4px;
+    background: #7657e8;
+    color: white;
+    font-size: 15px;
+    cursor: pointer;
+}
+#navLogPreviewToolbar button:hover { background: #896cff; }
+#navLogPreviewContent {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+}
+#navLogPreview #navigationPrintSheet {
+    display: block;
+    --print-number: 3;
+    --print-course: 7;
+    --print-distance: 4;
+    --print-ete: 4;
+    --print-fta: 3;
+    --print-ata: 3;
+    --print-radio: 10;
+    --print-altitude: 16;
+    --print-passage: 5;
+    --print-consumed: 4;
+    --print-atis-span: calc(var(--print-number) + var(--print-course) + var(--print-distance) + var(--print-ete) + var(--print-fta) + var(--print-ata) + var(--print-radio));
+    --print-column-total: calc(var(--print-atis-span) + var(--print-altitude) + var(--print-passage) + var(--print-consumed));
+    box-sizing: border-box;
+    width: 273mm;
+    min-width: 273mm;
+    max-width: 273mm;
+    min-height: 186mm;
+    margin: 0;
+    padding: 0;
+    background: white;
+    color: black;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, .38);
+    transform-origin: top center;
+    font-family: Arial, sans-serif;
+    font-size: 9pt;
+}
+#navLogPreview #navigationPrintSheet h1 { font-size: 18pt; margin: 0 0 2mm; }
+#navLogPreview #navigationPrintSheet h2 { font-size: 13pt; margin: 0 0 2mm; overflow-wrap: anywhere; }
+#navLogPreview .printSummary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3mm 8mm;
+    margin: 0 0 3mm;
+}
+#navLogPreview .printSummary > div { break-inside: avoid; }
+#navLogPreview #printReturnRoute { font-size: 13pt; border: 0.4mm solid black; padding: 2mm; margin: 0 0 3mm; }
+#navLogPreview #printWind { display: flex; align-items: center; gap: 1mm; white-space: nowrap; }
+#navLogPreview #printWindArrow { width: 5mm; height: 5mm; fill: none; stroke: currentColor; stroke-width: 1.5; }
+#navLogPreview #printWindArrow[visibility="hidden"] { display: none; }
+#navLogPreview .printSummary dt { font-size: 8pt; }
+#navLogPreview .printSummary dd { margin: 1mm 0 0; font-weight: bold; }
+#navLogPreview #printPassengerWeight.danger { color: #b00020; }
+#navLogPreview .navigationPrintTable {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+}
+#navLogPreview .navigationPrintTable thead { display: table-header-group; }
+#navLogPreview .navigationPrintTable tr { break-inside: avoid; page-break-inside: avoid; }
+#navLogPreview .navigationPrintTable th,
+#navLogPreview .navigationPrintTable td {
+    border: 0.2mm solid #555;
+    background: white;
+    color: black;
+    padding: 2.2mm 1mm;
+    text-align: center;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+#navLogPreview .navigationPrintTable th { font-size: 8pt; padding-top: 1mm; padding-bottom: 1mm; }
+#navLogPreview .navigationPrintTable .navigationLegRow > td,
+#navLogPreview .navigationPrintTable .navigationTotalRow > td { padding-top: 1mm; padding-bottom: 1mm; }
+#navLogPreview .navigationPrintTable td:nth-child(2) { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#navLogPreview .navigationPrintTable td.navigationWaypointName,
+#navLogPreview .navigationPrintTable .navigationLegRow > td { text-align: center; }
+#navLogPreview .navigationPrintTable td.navigationHandwritingCell {
+    height: 9mm; padding: 0.8mm; text-align: left; vertical-align: top; font-size: 6.5pt; font-weight: 400; color: #333;
+}
+#navLogPreview .navigationPrintTable td.navigationRadioCell {
+    white-space: pre-line; overflow-wrap: anywhere; line-height: 1.05; font-size: 6.5pt; font-weight: 700;
+}
+#navLogPreview .navigationPrintTable .navigationAltitudeCell {
+    white-space: normal; overflow-wrap: anywhere; font-size: 6.5pt; line-height: 1.05; font-weight: 700;
+}
+#navLogPreview .navigationPrintTable .navigationCompactCell { padding-left: 0.5mm; padding-right: 0.5mm; }
+#navLogPreview .navigationPrintTable .navigationTotalRow > td { font-weight: 700; border-top-width: 0.5mm; text-align: center; }
+#navLogPreview .printNumber { width: calc(var(--print-number) * 1%); }
+#navLogPreview .printLeftCourse { width: calc(var(--print-course) * 1%); }
+#navLogPreview .printLeftDistance { width: calc(var(--print-distance) * 1%); }
+#navLogPreview .printLeftEte { width: calc(var(--print-ete) * 1%); }
+#navLogPreview .printFta { width: calc(var(--print-fta) * 1%); }
+#navLogPreview .printAta { width: calc(var(--print-ata) * 1%); }
+#navLogPreview .printRadio { width: calc(var(--print-radio) * 1%); }
+#navLogPreview .printAltitude { width: calc(var(--print-altitude) * 1%); }
+#navLogPreview .printPassage { width: calc(var(--print-passage) * 1%); }
+#navLogPreview .printConsumed { width: calc(var(--print-consumed) * 1%); }
+#navLogPreview .printAtis {
+    width: calc((100% - 1px) * var(--print-atis-span) / var(--print-column-total) + 0.5px);
+    table-layout: fixed; border-collapse: collapse; font-size: 6pt;
+}
+#navLogPreview .printAtisDeparture { margin-bottom: 3mm; }
+#navLogPreview .printAtisArrival { margin-top: 3mm; }
+#navLogPreview .printAtis th,
+#navLogPreview .printAtis td { border: 0.2mm solid #555; padding: 0.3mm; background: white; color: black; font-weight: normal; }
+#navLogPreview .printAtis .atisHead { height: 4mm; }
+#navLogPreview .printAtis .atisHead th { text-align: center; white-space: nowrap; }
+#navLogPreview .printAtis .atisContext { border: none; text-align: left; font-weight: bold; }
+#navLogPreview .printAtis .atisWriting { height: 7mm; }
+#navLogPreview .printAtis .atisWriting th { text-align: left; }
+
+body.navLogPreviewActive { overflow: hidden; }
+body.navLogPreviewActive > :not(#navLogPreview) { visibility: hidden; }
+
 #printAirspaceLegend { font-size: 7pt; margin: 1mm 0 0; }
 
 #aircraftPanel > input, #savedAircraft {
@@ -998,8 +1148,39 @@ dialog legend { color: var(--text-secondary); }
         color: black;
     }
 
-    body > :not(#navigationPrintSheet) {
-        display: none !important;
+    body > :not(#navLogPreview) { display: none !important; }
+
+    #navLogPreview {
+        display: block !important;
+        position: static !important;
+        inset: auto !important;
+        width: auto !important;
+        height: auto !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: 0 !important;
+        background: transparent !important;
+        color: black !important;
+        box-shadow: none !important;
+        transform: none !important;
+    }
+
+    #navLogPreviewToolbar { display: none !important; }
+    #navLogPreviewContent {
+        display: block !important;
+        position: static !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        transform: none !important;
     }
 
     #navigationPrintSheet {
@@ -1017,6 +1198,17 @@ dialog legend { color: var(--text-secondary); }
         --print-atis-span: calc(var(--print-number) + var(--print-course) + var(--print-distance) + var(--print-ete) + var(--print-fta) + var(--print-ata) + var(--print-radio));
         --print-column-total: calc(var(--print-atis-span) + var(--print-altitude) + var(--print-passage) + var(--print-consumed));
         width: 100%;
+        min-width: 0;
+        max-width: none;
+        min-height: 0;
+        height: auto;
+        position: static;
+        inset: auto;
+        margin: 0 !important;
+        padding: 0;
+        overflow: visible;
+        transform: none !important;
+        box-shadow: none;
         font-family: Arial, sans-serif;
         font-size: 9pt;
         background: white;

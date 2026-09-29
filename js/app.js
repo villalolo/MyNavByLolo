@@ -2761,6 +2761,45 @@ function prepareNavigationSheet() {
     }
 }
 
+const navLogPreview = document.getElementById("navLogPreview");
+let navLogPreviewActive = false;
+
+function showNavLogPreview() {
+    navLogPreviewActive = true;
+    document.body.classList.add("navLogPreviewActive");
+    navLogPreview.hidden = false;
+    fitNavLogPreviewPage();
+    document.getElementById("navLogPreviewBack").focus();
+}
+
+function fitNavLogPreviewPage() {
+    if (!navLogPreviewActive) return;
+    const availableWidth = navLogPreview.clientWidth - 48;
+    const pageWidth = 273 * 96 / 25.4;
+    const pageHeight = 186 * 96 / 25.4;
+    const scale = Math.max(0.25, availableWidth / pageWidth);
+    navLogPreview.querySelectorAll(".navLogPreviewPage").forEach(page => {
+        page.style.transform = `scale(${scale})`;
+        page.style.marginBottom = `${pageHeight * (scale - 1)}px`;
+    });
+}
+
+function hideNavLogPreview() {
+    navLogPreviewActive = false;
+    document.body.classList.remove("navLogPreviewActive");
+    navLogPreview.hidden = true;
+    document.getElementById("printNavigation").focus();
+}
+
+document.getElementById("navLogPreviewBack").addEventListener("click", hideNavLogPreview);
+document.getElementById("navLogPreviewPrint").addEventListener("click", () => window.print());
+window.addEventListener("resize", fitNavLogPreviewPage);
+if (typeof document.addEventListener === "function") {
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && navLogPreviewActive) hideNavLogPreview();
+    });
+}
+
 document.getElementById("printNavigation").addEventListener("click", () => {
     if (!waypoints.length) {
         status.textContent = "Aucun waypoint à imprimer";
@@ -2768,7 +2807,7 @@ document.getElementById("printNavigation").addEventListener("click", () => {
     }
     Promise.resolve(typeof ensureSiaLoaded === "function" ? ensureSiaLoaded() : null).then(() => {
         prepareNavigationSheet();
-        window.print();
+        showNavLogPreview();
     }).catch(error => {
         status.textContent = `Données SIA indisponibles : ${error.message}`;
     });
