@@ -25,6 +25,7 @@ const STATIC_FILES = new Map([
     ["/js/fuel-plan.mjs", ["js/fuel-plan.mjs", "text/javascript; charset=utf-8"]],
     ["/js/wind-navigation.mjs", ["js/wind-navigation.mjs", "text/javascript; charset=utf-8"]],
     ["/js/sidebar-domains.mjs", ["js/sidebar-domains.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/weather.mjs", ["js/weather.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-content-filter.mjs", ["js/pdf-content-filter.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-tile-renderer.mjs", ["js/pdf-tile-renderer.mjs", "text/javascript; charset=utf-8"]],
     ["/js/viewport-render.mjs", ["js/viewport-render.mjs", "text/javascript; charset=utf-8"]],
@@ -494,6 +495,27 @@ function createServer({ root = __dirname } = {}) {
             if (pathname === "/api/sia/status") {
                 if (req.method !== "GET") fail(405, "MÃ©thode non autorisÃ©e");
                 return json(res, 200, discoverSiaSources(root));
+            }
+            if (pathname === "/api/weather") {
+                if (req.method !== "GET") fail(405, "Méthode non autorisée");
+                const ids = [...new Set((new URL(req.url, "http://localhost").searchParams.get("ids") || "")
+                    .split(",").map(id => id.trim().toUpperCase()).filter(id => /^[A-Z]{4}$/.test(id)))];
+                if (!ids.length || ids.length > 30) fail(422, "Liste de stations invalide");
+                const query = encodeURIComponent(ids.join(","));
+                const fetchProduct = async kind => {
+                    const endpoint = `https://aviationweather.gov/api/data/${kind}?ids=${query}&format=json`;
+                    const response = await fetch(endpoint, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "MyNavAI/1.0 contact local application" } });
+                    if (response.status === 204) return [];
+                    if (!response.ok) throw new Error(`Source météo ${kind}: HTTP ${response.status}`);
+                    const data = await response.json();
+                    if (!Array.isArray(data)) throw new Error(`Réponse météo ${kind} invalide`);
+                    return data;
+                };
+                try {
+                    const [metars, tafs] = await Promise.all([fetchProduct("metar"), fetchProduct("taf")]);
+                    return json(res, 200, { fetchedAt: new Date().toISOString(), stations: ids.map(id => ({ id,
+                        metar: metars.filter(row => row.icaoId === id), taf: tafs.filter(row => row.icaoId === id) })) });
+                } catch (error) { fail(502, `Source météo indisponible: ${error.message}`); }
             }
             if (pathname === "/api/sia/source") {
                 if (req.method !== "GET") fail(405, "MÃ©thode non autorisÃ©e");

@@ -22,6 +22,7 @@
     <button id="zoomIn" title="Zoom avant">+</button>
     <button id="zoomReset">100%</button>
     <button id="centerRoute">Centrer sur la route</button>
+    <button id="weatherRefresh" type="button" hidden>Actualiser</button>
     <details id="pdfDisplayFilters">
         <summary>FILTRE PDF</summary>
         <div class="pdfFilterMenu">
@@ -255,6 +256,11 @@
 
     <main id="viewer">
       <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg></div>
+      <section id="weatherView" aria-label="Météo sur la route" hidden>
+        <header class="weatherViewHeader"><div><h1>Météo sur la route</h1><p>METAR et TAF des aérodromes proches de la route.</p></div></header>
+        <div id="weatherStatus" role="status" aria-live="polite"></div>
+        <div id="weatherCards"></div>
+      </section>
       <div id="mapContextMenu" role="menu" aria-label="Carte" hidden>
         <button id="mapCreateWaypoint" type="button" role="menuitem">Créer un waypoint</button>
         <button type="button" role="menuitem" disabled title="Disponible ultérieurement">Créer un POI</button>

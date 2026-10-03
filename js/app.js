@@ -31,6 +31,7 @@ import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
     DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList,
     createDetailedPdfFilterState, createDetailedPdfOperationsFilter,
     detailedPdfFilterSignature, summarizePdfOperators } from "./pdf-content-filter.mjs";
+import { relevantAerodromes, resolveReportingStations, WEATHER_CACHE_MS, WEATHER_ROUTE_CORRIDOR_NM, decodeMetar, decodeTaf } from "./weather.mjs";
 
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -204,9 +205,132 @@ const domainButtons = Object.fromEntries([...document.querySelectorAll(".domainB
 const domainPanels = Object.fromEntries([...document.querySelectorAll(".domainPanel")]
     .map(panel => [panel.dataset.domainPanel, panel]));
 let selectedSidebarDomain = selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, domainButtons, domainPanels);
+let weatherSnapshot = null;
+let weatherLoading = false;
+let weatherLastRouteKey = "";
+let weatherLastOrderKey = "";
+let preservedMapScroll = null;
+let cachedWeatherRoute = null;
+function weatherOrderKey(locations) {
+    return locations.map(a => `${a.identifier}:${a.isDeparture ? "S" : a.isDestination ? "D" : a.routeEndpoint ? "E" : "R"}`).join(",");
+}
+function setWeatherMode(active) {
+    const map = document.getElementById("mapContainer"), weather = document.getElementById("weatherView");
+    const refresh = document.getElementById("weatherRefresh");
+    if (active && !map.hidden) preservedMapScroll = { left: viewer.scrollLeft, top: viewer.scrollTop };
+    map.hidden = active;
+    weather.hidden = !active;
+    refresh.hidden = !active;
+    if (!active && preservedMapScroll) {
+        const position = preservedMapScroll;
+        requestAnimationFrame(() => {
+            viewer.scrollLeft = position.left;
+            viewer.scrollTop = position.top;
+            scheduleVisibleRegionRender();
+        });
+    }
+    if (active) document.getElementById("mapContextMenu").hidden = true;
+    if (active) loadRouteWeather(false).catch(() => {});
+}
+function routeWeatherLocations() {
+    if (!siaModel) return [];
+    const route = getEffectiveWaypoints().map(wp => ({ ...wp }));
+    updateWaypointGeography(route, geographicTransform);
+    const geometryKey = route.map(wp => `${String(wp.name || "").trim().toUpperCase()}:${wp.latitude},${wp.longitude}`).join(";");
+    if (cachedWeatherRoute?.model === siaModel && cachedWeatherRoute.key === geometryKey) return cachedWeatherRoute.locations;
+    const aerodromes = [];
+    for (const [identifier, keys] of siaModel.aerodromesByIdentifier) {
+        const candidates = keys.map(key => siaModel.aerodromes.get(key)).filter(Boolean);
+        const xml = candidates.filter(ad => ad.source.dataset === "XML-SIA");
+        const preferred = xml.length ? xml : candidates;
+        if (preferred.length !== 1) continue;
+        const ad = preferred[0];
+        aerodromes.push({ identifier, name: ad.name || ad.nameLocal || "", latitude: ad.latitude, longitude: ad.longitude });
+    }
+    const endpoints = [route[0]?.name, route.at(-1)?.name];
+    const locations = relevantAerodromes(aerodromes, route, WEATHER_ROUTE_CORRIDOR_NM, endpoints);
+    cachedWeatherRoute = { model: siaModel, key: geometryKey, locations };
+    return locations;
+}
+function weatherUtc(value) {
+    if (value === null || value === undefined || value === "") return "";
+    const numeric = Number(value);
+    const date = Number.isFinite(numeric) && String(value).trim() !== "" ? new Date(Math.abs(numeric) < 1e12 ? numeric * 1000 : numeric) : new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : `${date.toISOString().replace("T", " ").slice(0,16)} UTC`;
+}
+function renderRouteWeather(locations = routeWeatherLocations()) {
+    const status = document.getElementById("weatherStatus"), cards = document.getElementById("weatherCards");
+    status.textContent = weatherLoading ? "Chargement des données météo…" : weatherSnapshot?.error ? `Impossible d’actualiser les données météo : ${weatherSnapshot.error}` : "";
+    cards.replaceChildren();
+    weatherLastOrderKey = weatherOrderKey(locations);
+    if (!locations.length) { if (!weatherLoading) status.textContent = "Aucun aérodrome SIA proche de la route ou coordonnées indisponibles."; return; }
+    if (!weatherSnapshot) return;
+    const byId = new Map((weatherSnapshot.stations || []).map(row => [row.id, row]));
+    const groups = resolveReportingStations(locations, weatherSnapshot.stations);
+    for (const group of groups) {
+        const article = document.createElement("article"); article.className = "weatherCard";
+        const heading = document.createElement("h2");
+        const stationAd = group.station ? locations.find(a => a.identifier === group.station) : null;
+        heading.textContent = group.station ? `${group.station} — ${stationAd?.name || ""}` : "Météo indisponible";
+        article.append(heading);
+        const used = document.createElement("p"); used.className = "weatherUsedFor";
+        used.textContent = `Station météo utilisée pour : ${group.locations.map(a => `${a.identifier}${a.name ? ` — ${a.name}` : ""}`).join(", ")}`; article.append(used);
+        if (group.station) {
+            const row = byId.get(group.station), products = document.createElement("div"); products.className = "weatherProducts";
+            for (const [label, raw, time, decode] of [["METAR", row?.metar?.[0]?.rawOb, row?.metar?.[0]?.obsTime, decodeMetar], ["TAF", row?.taf?.[0]?.rawTAF, row?.taf?.[0]?.validTimeFrom, decodeTaf]]) {
+                const panel = document.createElement("section"); panel.className = "weatherProduct";
+                const h = document.createElement("h3"); h.textContent = label; panel.append(h);
+                if (!raw) { const missing = document.createElement("p"); missing.className = "weatherUnavailable"; missing.textContent = `${label} indisponible pour cette station.`; panel.append(missing); }
+                else {
+                    if (time) { const timing = document.createElement("p");
+                        const end = label === "TAF" ? row?.taf?.[0]?.validTimeTo : null;
+                        timing.textContent = label === "METAR" ? `Observation : ${weatherUtc(time)}` : `Validité : ${weatherUtc(time)}${end ? ` → ${weatherUtc(end)}` : ""}`;
+                        panel.append(timing); }
+                    const rawLabel = document.createElement("div"); rawLabel.className = "weatherRawLabel"; rawLabel.textContent = "Message brut (source faisant foi)"; panel.append(rawLabel);
+                    const pre = document.createElement("pre"); pre.textContent = raw; panel.append(pre);
+                    const decodeLabel = document.createElement("div"); decodeLabel.className = "weatherRawLabel"; decodeLabel.textContent = "Décodage indicatif"; panel.append(decodeLabel);
+                    const decoded = document.createElement("p"); decoded.className = "weatherDecoded"; decoded.textContent = decode(raw); panel.append(decoded);
+                }
+                products.append(panel);
+            }
+            article.append(products);
+        }
+        cards.append(article);
+    }
+    if (weatherSnapshot.fetchedAt) { const stamp = document.createElement("p"); stamp.textContent = `Dernière actualisation MyNavAI : ${weatherUtc(weatherSnapshot.fetchedAt)}`; status.append(stamp); }
+}
+async function loadRouteWeather(force) {
+    const locations = routeWeatherLocations(), key = locations.map(a => a.identifier).sort().join(",");
+    if (!key) { renderRouteWeather(locations); return; }
+    if (!force && key === weatherLastRouteKey && weatherSnapshot && Date.now() - Date.parse(weatherSnapshot.fetchedAt) < WEATHER_CACHE_MS) { renderRouteWeather(locations); return; }
+    if (weatherLoading) return;
+    weatherLoading = true; weatherLastRouteKey = key; renderRouteWeather(locations);
+    try {
+        const ids = locations.map(a => a.identifier);
+        const batches = [];
+        for (let i = 0; i < ids.length; i += 30) batches.push(ids.slice(i, i + 30));
+        const results = await Promise.all(batches.map(async batch => {
+            const response = await fetch(`/api/weather?ids=${encodeURIComponent(batch.join(","))}`);
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+            return result;
+        }));
+        weatherSnapshot = { fetchedAt: new Date().toISOString(), stations: results.flatMap(result => result.stations) };
+    } catch (error) { weatherSnapshot = { ...(weatherSnapshot || {}), error: error.message }; }
+    finally {
+        weatherLoading = false;
+        const currentLocations = routeWeatherLocations();
+        const currentKey = currentLocations.map(a => a.identifier).sort().join(",");
+        renderRouteWeather(currentLocations);
+        if (selectedSidebarDomain === "meteo" && currentKey && currentKey !== weatherLastRouteKey)
+            loadRouteWeather(false).catch(() => {});
+    }
+}
+document.getElementById("weatherRefresh").addEventListener("click", () => loadRouteWeather(true));
 for (const [domain, button] of Object.entries(domainButtons)) {
     button.addEventListener("click", () => {
         selectedSidebarDomain = selectSidebarDomain(domain, domainButtons, domainPanels);
+        setWeatherMode(domain === "meteo");
     });
 }
 
@@ -1518,6 +1642,12 @@ function calculateNavigation() {
     passengerDisplay.textContent = availableWeightKg === null ? "" :
         `Poids disponible passagers : ${formatAvailablePassengerWeightKg(availableWeightKg)}`;
     passengerDisplay.className = availableWeightKg !== null && availableWeightKg < 0 ? "danger" : "";
+    if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "meteo" && siaModel) {
+        const weatherLocations = routeWeatherLocations();
+        const weatherKey = weatherLocations.map(a => a.identifier).sort().join(",");
+        if (weatherKey !== weatherLastRouteKey) loadRouteWeather(false).catch(() => {});
+        else if (weatherOrderKey(weatherLocations) !== weatherLastOrderKey) renderRouteWeather(weatherLocations);
+    }
 }
 
 
