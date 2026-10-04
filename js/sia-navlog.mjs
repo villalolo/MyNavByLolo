@@ -310,6 +310,37 @@ function servicesForAerodrome(model, aerodrome) {
     return (aerodrome.services ?? []).map(key => model.services.get(key)).filter(Boolean);
 }
 
+export function extractAtisTelephone(remarks) {
+    const text = String(remarks ?? "");
+    const telephoneMarker = /\bTEL(?:\s+ATIS)?\b\s*:?\s*([^#\r\n]*)/gi;
+    for (const match of text.matchAll(telephoneMarker)) {
+        // A telephone marker is required: arbitrary numbers in an ATIS remark are not contacts.
+        const number = match[1].match(/(?:^|[^\d])((?:\d[\s()./-]*){10})(?!\d)/)?.[1];
+        if (!number) continue;
+        const digits = number.replace(/\D/g, "");
+        if (/^0\d{9}$/.test(digits)) return digits.replace(/(\d{2})(?=\d)/g, "$1 ");
+    }
+    return "";
+}
+
+export function atisMetadataForAerodrome(model, identifier) {
+    const normalizedIdentifier = String(identifier ?? "").trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(normalizedIdentifier))
+        return { identifier: normalizedIdentifier, frequencies: [], phone: "", reason: "invalid-identifier" };
+    const xmlAerodromes = (model?.aerodromesByIdentifier?.get(normalizedIdentifier) ?? [])
+        .map(key => model.aerodromes.get(key)).filter(item => item?.source?.dataset === "XML-SIA");
+    if (xmlAerodromes.length !== 1)
+        return { identifier: normalizedIdentifier, frequencies: [], phone: "", reason: xmlAerodromes.length ? "ambiguous-xml-aerodrome" : "no-xml-aerodrome" };
+    const atisServices = servicesForAerodrome(model, xmlAerodromes[0])
+        .filter(service => service.source?.dataset === "XML-SIA" && service.type === "ATIS");
+    const frequencies = [...new Set(atisServices.flatMap(service => service.frequencies ?? [])
+        .map(frequency => String(frequency.value ?? "").trim()).filter(Boolean))];
+    const phone = atisServices.flatMap(service => service.frequencies ?? [])
+        .map(frequency => extractAtisTelephone(frequency.remarks)).find(Boolean) ?? "";
+    return { identifier: normalizedIdentifier, frequencies, phone,
+        reason: atisServices.length ? "xml-atis" : "no-xml-atis" };
+}
+
 export function aerodromeRadio(model, waypoint, { maximumDistanceNm = 2 } = {}) {
     const nearest = closestAerodrome(model, waypoint, maximumDistanceNm);
     if (!nearest) return { aerodrome: null, entries: [], reason: "no-nearby-aerodrome" };

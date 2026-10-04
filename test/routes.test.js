@@ -387,7 +387,8 @@ function client(base, legacy = null) {
         context = vm.createContext({
         ...navigationSheet, ...fuelPlan, ...windNavigation, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
         ...require("../js/waypoint-altitude.mjs"),
-        document: { getElementById: element, body: { classList: { add() {}, remove() {} } }, addEventListener() {},
+        routeWeatherLocations: () => [], weatherSnapshot: null,
+        document: { getElementById: element, querySelector: () => null, body: { classList: { add() {}, remove() {} } }, addEventListener() {},
             createElement: () => ({ textContent: "", children: [], appendChild(child) { this.children.push(child); } }) },
         Option: function(text, value, defaultSelected, selected) { return { textContent: text, value, selected }; },
         fetch: (url, options) => fetch(base + url, options),

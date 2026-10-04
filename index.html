@@ -96,6 +96,7 @@
         <button type="button" class="domainButton selected" data-domain="route" aria-selected="true">ROUTE</button>
         <button type="button" class="domainButton" data-domain="aircraft" aria-selected="false">AIRCRAFT</button>
         <button type="button" class="domainButton" data-domain="meteo" aria-selected="false">METEO</button>
+        <button type="button" class="domainButton" data-domain="carte" aria-selected="false">CARTE</button>
     </nav>
 
     <aside id="contextPanel">
@@ -252,6 +253,23 @@
         <p id="windError" role="status"></p>
         <p>Vent météorologique exprimé par sa direction de provenance.</p>
       </section>
+      <section id="cartePanel" class="domainPanel" data-domain-panel="carte" hidden>
+        <h2>Carte</h2>
+        <section id="pdfFilterProfiles" aria-labelledby="pdfFilterProfilesTitle">
+          <h3 id="pdfFilterProfilesTitle">Filtres sauvegard&eacute;s</h3>
+          <label for="pdfFilterProfileName">Nom</label>
+          <input id="pdfFilterProfileName" type="text" maxlength="80" autocomplete="off">
+          <button id="savePdfFilterProfile" type="button">Sauvegarder</button>
+          <label for="savedPdfFilterProfiles">Filtre existant</label>
+          <select id="savedPdfFilterProfiles"><option value="">Aucun filtre s&eacute;lectionn&eacute;</option></select>
+          <div class="pdfFilterProfileActions">
+            <button id="loadPdfFilterProfile" type="button">Charger</button>
+            <button id="updatePdfFilterProfile" type="button">Mettre &agrave; jour</button>
+            <button id="deletePdfFilterProfile" type="button">Supprimer</button>
+          </div>
+          <p id="pdfFilterProfileStatus" role="status"></p>
+        </section>
+      </section>
     </aside>
 
     <main id="viewer">
@@ -301,7 +319,7 @@
         <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>
         <tbody>
             <tr class="atisHead"><th class="atisContext">DÉPART</th><th>Info</th><th>Heure</th><th colspan="2">App/CFU</th><th>Sunset</th><th>Pt Rosée</th><th>Vent ° / Kt</th><th>Visi</th><th>T°</th><th>QNH</th><th>Remarques</th></tr>
-            <tr class="atisWriting"><th>ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
+            <tr class="atisWriting"><th class="atisSourceLabel">ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
             <tr class="atisWriting"><th>Clearance</th><td></td><td colspan="3"></td><th>Horamètre</th><td colspan="2"></td><th>Bloc Départ</th><td colspan="2"></td></tr>
         </tbody>
     </table>
@@ -326,7 +344,7 @@
         <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>
         <tbody>
             <tr class="atisHead"><th class="atisContext">ARRIVÉE</th><th>Info</th><th>Heure</th><th colspan="2">App/CFU</th><th>Sunset</th><th>Pt Rosée</th><th>Vent ° / Kt</th><th>Visi</th><th>T°</th><th>QNH</th><th>Remarques</th></tr>
-            <tr class="atisWriting"><th>ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
+            <tr class="atisWriting"><th class="atisSourceLabel">ATIS</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td rowspan="2"></td></tr>
             <tr class="atisWriting"><th>Clearance</th><td></td><td colspan="3"></td><th>Horamètre</th><td colspan="2"></td><th>Bloc Départ</th><td colspan="2"></td></tr>
         </tbody>
     </table>

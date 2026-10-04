@@ -354,6 +354,37 @@ body {
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
 }
 
+#cartePanel > #calibrateBtn { margin: 0 0 12px; }
+
+#cartePanel #pdfDisplayFilters { display: block; margin-bottom: 18px; }
+
+#cartePanel #pdfDisplayFilters > summary {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--bg-control);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-weight: 600;
+}
+
+#cartePanel .pdfFilterMenu {
+    position: static;
+    min-width: 0;
+    max-width: none;
+    max-height: none;
+    margin-top: 8px;
+    box-shadow: none;
+}
+
+#pdfFilterProfiles { border-top: 1px solid var(--border-subtle); padding-top: 14px; }
+#pdfFilterProfiles h3 { margin-top: 0; }
+#pdfFilterProfiles label { display: block; margin-top: 10px; font-size: 14px; font-weight: bold; }
+#pdfFilterProfileName, #savedPdfFilterProfiles { box-sizing: border-box; width: 100%; margin: 4px 0 8px; }
+.pdfFilterProfileActions { display: flex; flex-wrap: wrap; gap: 6px; }
+#pdfFilterProfileStatus { min-height: 1.2em; font-size: 13px; }
+#pdfFilterProfileStatus.error { color: var(--danger); }
+
 .pdfFilterMenu label {
     display: block;
     padding: 3px 0;
@@ -804,6 +835,7 @@ body {
 #navLogPreview .printAtis .atisContext { border: none; text-align: left; font-weight: bold; }
 #navLogPreview .printAtis .atisWriting { height: 7mm; }
 #navLogPreview .printAtis .atisWriting th { text-align: left; }
+#navLogPreview .printAtis .atisSourceLabel { white-space: pre-line; font-size: 4.5pt; line-height: 1.15; }
 
 body.navLogPreviewActive { overflow: hidden; }
 body.navLogPreviewActive > :not(#navLogPreview) { visibility: hidden; }
@@ -1358,4 +1390,5 @@ dialog legend { color: var(--text-secondary); }
     .printAtis .atisContext { border: none; text-align: left; font-weight: bold; }
     .printAtis .atisWriting { height: 7mm; }
     .printAtis .atisWriting th { text-align: left; }
+    .printAtis .atisSourceLabel { white-space: pre-line; font-size: 4.5pt; line-height: 1.15; }
 }

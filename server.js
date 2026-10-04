@@ -10,6 +10,10 @@ const { isValidAltitudeReference, isValidWaypointQnh, waypointQnh } = require(".
 
 const MAX_BODY = 1024 * 1024;
 const FORMAT = "mynavai-route";
+const PDF_FILTER_PROFILE_FORMAT = "mynavai-pdf-filter-profile";
+const PDF_FILTER_MASTERS = Object.freeze(["images", "vectors", "text", "other"]);
+const PDF_FILTER_SUBGROUPS = Object.freeze(["image-tiles", "image-large", "vector-neutral", "vector-blue",
+    "vector-red", "vector-green", "vector-other", "text-neutral", "text-blue-green", "text-warm"]);
 const STATIC_FILES = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
@@ -223,6 +227,45 @@ function safeFilename(filename) {
     return filename;
 }
 
+function booleanMap(value, keys, label) {
+    if (!object(value)) fail(422, `${label} invalide`);
+    const result = {};
+    for (const key of keys) {
+        if (typeof value[key] !== "boolean") fail(422, `${label} invalide`);
+        result[key] = value[key];
+    }
+    return result;
+}
+
+function pdfColorMap(value, label) {
+    if (!object(value) || Object.keys(value).length > 5000) fail(422, `${label} invalide`);
+    const result = {};
+    for (const [color, enabled] of Object.entries(value)) {
+        if (!/^#[0-9A-F]{6}$/.test(color) || typeof enabled !== "boolean") fail(422, `${label} invalide`);
+        result[color] = enabled;
+    }
+    return result;
+}
+
+function validatePdfFilterProfile(data) {
+    if (!object(data) || data.format !== PDF_FILTER_PROFILE_FORMAT || data.version !== 1) {
+        fail(422, "Format de filtre PDF ou version invalide");
+    }
+    if (!object(data.filterState)) fail(422, "État de filtre PDF invalide");
+    return {
+        format: PDF_FILTER_PROFILE_FORMAT,
+        version: 1,
+        name: validName(data.name, 80, "Nom de filtre PDF"),
+        filterState: {
+            masters: booleanMap(data.filterState.masters, PDF_FILTER_MASTERS, "Groupes principaux"),
+            subgroups: booleanMap(data.filterState.subgroups, PDF_FILTER_SUBGROUPS, "Sous-groupes"),
+            fills: pdfColorMap(data.filterState.fills, "Couleurs de remplissage"),
+            strokes: pdfColorMap(data.filterState.strokes, "Couleurs de traits"),
+            text: pdfColorMap(data.filterState.text, "Couleurs de texte")
+        }
+    };
+}
+
 function validateAircraft(data) {
     if (!object(data) || data.format !== "MyNavAI-aircraft" || data.version !== 1) {
         fail(422, "Format d'avion ou version invalide");
@@ -312,6 +355,80 @@ function saveAircraft(root, data, filename) {
         if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }
     return { filename, name: profile.name, registration: profile.registration };
+}
+
+function ensurePdfFilterProfileDirectory(root) {
+    for (const relative of ["nav", "nav/pdf-filter-profiles"]) {
+        const target = checkedPath(root, relative, true);
+        if (!fs.existsSync(target)) fs.mkdirSync(target);
+        if (!fs.lstatSync(target).isDirectory()) fail(403, "Répertoire de filtres PDF invalide");
+    }
+    return checkedPath(root, "nav/pdf-filter-profiles");
+}
+
+function pdfFilterProfilePath(root, filename, allowMissing = false) {
+    ensurePdfFilterProfileDirectory(root);
+    return checkedPath(root, `nav/pdf-filter-profiles/${safeFilename(filename)}`, allowMissing);
+}
+
+function readPdfFilterProfile(root, filename) {
+    const target = pdfFilterProfilePath(root, filename);
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > MAX_BODY) fail(422, "Fichier de filtre PDF invalide ou trop volumineux");
+    let data;
+    try { data = JSON.parse(fs.readFileSync(target, "utf8")); }
+    catch { fail(422, "JSON de filtre PDF invalide"); }
+    return validatePdfFilterProfile(data);
+}
+
+function listPdfFilterProfiles(root) {
+    const profiles = [], warnings = [];
+    for (const entry of fs.readdirSync(ensurePdfFilterProfileDirectory(root), { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.json$/i.test(entry.name)) continue;
+        try {
+            const profile = readPdfFilterProfile(root, entry.name);
+            profiles.push({ filename: entry.name, name: profile.name });
+        } catch { warnings.push(`Fichier ignoré (invalide ou inaccessible) : ${entry.name}`); }
+    }
+    profiles.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    return { profiles, warnings };
+}
+
+function writePdfFilterProfile(directory, target, profile) {
+    const temporary = path.join(directory, `.pdf-filter-${randomUUID()}.tmp`);
+    let fd;
+    try {
+        fd = fs.openSync(temporary, "wx", 0o600);
+        fs.writeFileSync(fd, `${JSON.stringify(profile, null, 2)}\n`, "utf8");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(temporary, target);
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+}
+
+function savePdfFilterProfile(root, data, filename) {
+    const profile = validatePdfFilterProfile(data);
+    const directory = ensurePdfFilterProfileDirectory(root);
+    if (filename !== undefined) {
+        const existing = readPdfFilterProfile(root, filename);
+        if (existing.name !== profile.name) fail(422, "Le nom d'un filtre existant ne peut pas être modifié");
+    } else {
+        const existing = listPdfFilterProfiles(root).profiles.find(item => item.name === profile.name);
+        if (existing) fail(409, "Ce filtre PDF existe déjà. Utilisez Mettre à jour.");
+        const occupied = new Set(fs.readdirSync(directory).map(name => name.toLowerCase()));
+        filename = `${slug(profile.name)}.json`;
+        if (occupied.has(filename.toLowerCase())) {
+            const hash = createHash("sha256").update(profile.name).digest("hex").slice(0, 12);
+            filename = `${slug(profile.name)}-${hash}.json`;
+        }
+        if (occupied.has(filename.toLowerCase())) fail(409, "Collision de fichier de filtre PDF; choisissez un autre nom");
+    }
+    writePdfFilterProfile(directory, pdfFilterProfilePath(root, filename, true), profile);
+    return { filename, name: profile.name };
 }
 
 function slug(name) {
@@ -477,6 +594,7 @@ function createServer({ root = __dirname } = {}) {
     root = fs.realpathSync(root);
     ensureRouteDirectory(root);
     ensureAircraftDirectory(root);
+    ensurePdfFilterProfileDirectory(root);
     return http.createServer(async (req, res) => {
         res.setHeader("X-Content-Type-Options", "nosniff");
         try {
@@ -539,6 +657,31 @@ function createServer({ root = __dirname } = {}) {
                 }
                 fail(405, "Méthode non autorisée");
             }
+            if (pathname === "/api/pdf-filter-profiles") {
+                if (req.method === "GET") return json(res, 200, listPdfFilterProfiles(root));
+                if (req.method === "POST") {
+                    const body = await readBody(req);
+                    if (!object(body)) fail(422, "Requête de sauvegarde invalide");
+                    return json(res, 200, savePdfFilterProfile(root, body.profile));
+                }
+                fail(405, "Méthode non autorisée");
+            }
+            if (pathname.startsWith("/api/pdf-filter-profiles/")) {
+                const filename = safeFilename(pathname.slice("/api/pdf-filter-profiles/".length));
+                if (req.method === "GET") return json(res, 200, readPdfFilterProfile(root, filename));
+                if (req.method === "PUT") {
+                    const body = await readBody(req);
+                    if (!object(body)) fail(422, "Requête de sauvegarde invalide");
+                    return json(res, 200, savePdfFilterProfile(root, body.profile, filename));
+                }
+                if (req.method === "DELETE") {
+                    const target = pdfFilterProfilePath(root, filename);
+                    if (!fs.statSync(target).isFile()) fail(403, "Fichier de filtre PDF requis");
+                    fs.unlinkSync(target);
+                    return json(res, 200, { deleted: filename });
+                }
+                fail(405, "Méthode non autorisée");
+            }
             if (pathname === "/api/calibration") {
                 if (req.method === "GET") return json(res, 200, readCalibration(root));
                 if (req.method === "PUT") return json(res, 200, saveCalibration(root, await readBody(req)));
@@ -596,4 +739,4 @@ if (require.main === module) {
     server.listen(3000, "127.0.0.1", () => console.log("MyNavAI : http://localhost:3000 — Ctrl+C pour arrêter"));
 }
 
-module.exports = { createServer, validateRoute, validateAircraft };
+module.exports = { createServer, validateRoute, validateAircraft, validatePdfFilterProfile };

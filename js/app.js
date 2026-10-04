@@ -25,13 +25,13 @@ import { calculateFuelPlan, formatFuelPlan, calculateAvailablePassengerWeightKg,
     formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
 import { loadSiaModel, serializeSiaStatus } from "./sia-loader.mjs";
 import { boundaryGeoJson } from "./sia-geometry.mjs";
-import { createRouteAirspaceCache, recalculateNavLog, navLogRadioAndAirspace }
+import { createRouteAirspaceCache, recalculateNavLog, navLogRadioAndAirspace, atisMetadataForAerodrome }
     from "./sia-navlog.mjs";
 import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
     DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList,
     createDetailedPdfFilterState, createDetailedPdfOperationsFilter,
     detailedPdfFilterSignature, summarizePdfOperators } from "./pdf-content-filter.mjs";
-import { relevantAerodromes, resolveReportingStations, WEATHER_CACHE_MS, WEATHER_ROUTE_CORRIDOR_NM, decodeMetar, decodeTaf } from "./weather.mjs";
+import { relevantAerodromes, resolveReportingStations, WEATHER_CACHE_MS, WEATHER_ROUTE_CORRIDOR_NM, decodeMetar, decodeTaf, navLogEndpointWeather } from "./weather.mjs";
 
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -207,6 +207,7 @@ const domainPanels = Object.fromEntries([...document.querySelectorAll(".domainPa
 let selectedSidebarDomain = selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, domainButtons, domainPanels);
 let weatherSnapshot = null;
 let weatherLoading = false;
+let weatherPending = null;
 let weatherLastRouteKey = "";
 let weatherLastOrderKey = "";
 let preservedMapScroll = null;
@@ -299,7 +300,12 @@ function renderRouteWeather(locations = routeWeatherLocations()) {
     }
     if (weatherSnapshot.fetchedAt) { const stamp = document.createElement("p"); stamp.textContent = `Dernière actualisation MyNavAI : ${weatherUtc(weatherSnapshot.fetchedAt)}`; status.append(stamp); }
 }
-async function loadRouteWeather(force) {
+function loadRouteWeather(force) {
+    if (weatherPending) return force ? weatherPending.then(() => loadRouteWeather(true)) : weatherPending;
+    weatherPending = performRouteWeatherLoad(force).finally(() => { weatherPending = null; });
+    return weatherPending;
+}
+async function performRouteWeatherLoad(force) {
     const locations = routeWeatherLocations(), key = locations.map(a => a.identifier).sort().join(",");
     if (!key) { renderRouteWeather(locations); return; }
     if (!force && key === weatherLastRouteKey && weatherSnapshot && Date.now() - Date.parse(weatherSnapshot.fetchedAt) < WEATHER_CACHE_MS) { renderRouteWeather(locations); return; }
@@ -323,7 +329,7 @@ async function loadRouteWeather(force) {
         const currentKey = currentLocations.map(a => a.identifier).sort().join(",");
         renderRouteWeather(currentLocations);
         if (selectedSidebarDomain === "meteo" && currentKey && currentKey !== weatherLastRouteKey)
-            loadRouteWeather(false).catch(() => {});
+            await performRouteWeatherLoad(false);
     }
 }
 document.getElementById("weatherRefresh").addEventListener("click", () => loadRouteWeather(true));
@@ -337,6 +343,11 @@ for (const [domain, button] of Object.entries(domainButtons)) {
 const calibrateBtn =
     document.getElementById("calibrateBtn");
 
+// These are the existing controls, moved once into the map-specific sidebar.
+// Keeping the same nodes preserves all calibration and PDF-filter listeners.
+const cartePanel = document.getElementById("cartePanel");
+if (cartePanel?.prepend) cartePanel.prepend(calibrateBtn, document.getElementById("pdfDisplayFilters"));
+
 
 // ==================================================
 // STATE
@@ -347,6 +358,7 @@ let pdfRenderOperatorList = null;
 let pdfOperatorAnalysis = null;
 let pdfDetailedFilterState = null;
 const pdfColorControls = { fills: new Map(), strokes: new Map(), text: new Map() };
+let pendingPdfFilterProfileState = null;
 
 let zoom = 1.0;
 let canonicalSpeedKt = 90;
@@ -788,6 +800,11 @@ function initializeDetailedPdfControls(analysis) {
                 rerenderPdfFilters();
             });
         }
+    }
+    if (pendingPdfFilterProfileState) {
+        const savedState = pendingPdfFilterProfileState;
+        pendingPdfFilterProfileState = null;
+        applyPdfFilterState(savedState, false);
     }
 }
 
@@ -2795,8 +2812,26 @@ document.getElementById("deleteAircraft").addEventListener("click", () => aircra
     aircraftStorageStatus.textContent = "Avion supprimé. Réglages actuels et routes conservés.";
 }));
 
+function prefillNavLogWeather() {
+    const endpoints = getEffectiveWaypoints();
+    const locations = routeWeatherLocations();
+    for (const [selector, endpoint] of [[".printAtisDeparture", endpoints[0]], [".printAtisArrival", endpoints.at(-1)]]) {
+        const row = document.querySelector(`${selector} .atisWriting`);
+        if (!row) continue;
+        const { fields, station } = navLogEndpointWeather(locations, weatherSnapshot, endpoint?.name);
+        const atis = typeof atisMetadataForAerodrome === "function" ? atisMetadataForAerodrome(siaModel, station) : null;
+        const phone = atis?.phone?.replaceAll(" ", " ");
+        row.cells[0].textContent = station ? [`ATIS (${station})`, phone && `☎ ${phone}`].filter(Boolean).join("\n") : "ATIS";
+        for (const [index, field] of [[2, "time"], [6, "dewPoint"], [7, "wind"], [8, "visibility"], [9, "temperature"], [10, "qnh"]]) {
+            row.cells[index].textContent = fields[field];
+            row.cells[index].title = fields[field] && station ? `METAR ${station}` : "";
+        }
+    }
+}
+
 function prepareNavigationSheet() {
     calculateNavigation();
+    if (typeof prefillNavLogWeather === "function") prefillNavLogWeather();
     document.getElementById("printReturnRoute").hidden = !reverseRoute.checked;
     document.getElementById("printAircraftRegistration").textContent = aircraftRegistration.value.trim();
     document.getElementById("printRegistrationBlock").hidden = !selectedAircraftFilename || !aircraftRegistration.value.trim();
@@ -2935,7 +2970,12 @@ document.getElementById("printNavigation").addEventListener("click", () => {
         status.textContent = "Aucun waypoint à imprimer";
         return;
     }
-    Promise.resolve(typeof ensureSiaLoaded === "function" ? ensureSiaLoaded() : null).then(() => {
+    Promise.resolve(typeof ensureSiaLoaded === "function" ? ensureSiaLoaded() : null).then(async () => {
+        if (typeof loadRouteWeather === "function") {
+            await loadRouteWeather(false);
+            const key = routeWeatherLocations().map(a => a.identifier).sort().join(",");
+            if (key && key !== weatherLastRouteKey) await loadRouteWeather(false);
+        }
         prepareNavigationSheet();
         showNavLogPreview();
     }).catch(error => {
@@ -3002,6 +3042,94 @@ installMapPrinting({ button: document.getElementById("printMap"), viewer, map: m
         getPdfOperatorAnalysis();
         return getCurrentPdfOperationsFilter();
     }, status });
+
+// Named filter profiles persist only logical user choices. Renderer/tile state stays transient.
+const pdfFilterProfileName = document.getElementById("pdfFilterProfileName");
+const savedPdfFilterProfiles = document.getElementById("savedPdfFilterProfiles");
+const pdfFilterProfileStatus = document.getElementById("pdfFilterProfileStatus");
+function pdfFilterStateSnapshot() {
+    const state = currentPdfFilters();
+    return { masters: { ...state.masters }, subgroups: { ...state.subgroups },
+        fills: { ...state.fills }, strokes: { ...state.strokes }, text: { ...state.text } };
+}
+function applyPdfFilterState(savedState, rerender = true) {
+    if (!savedState || typeof savedState !== "object") return;
+    for (const [family, control] of Object.entries(pdfFilterControls)) {
+        if (typeof savedState.masters?.[family] === "boolean") control.checked = savedState.masters[family];
+        for (const subgroup of pdfSubgroupsByFamily[family]) pdfSubfilterControls[subgroup].disabled = !control.checked;
+    }
+    for (const [group, control] of Object.entries(pdfSubfilterControls))
+        if (typeof savedState.subgroups?.[group] === "boolean") control.checked = savedState.subgroups[group];
+    if (!pdfDetailedFilterState) pendingPdfFilterProfileState = structuredClone(savedState);
+    else {
+        for (const kind of ["fills", "strokes", "text"]) {
+            for (const [color, control] of pdfColorControls[kind]) {
+                if (typeof savedState[kind]?.[color] !== "boolean") continue;
+                control.checked = savedState[kind][color];
+                pdfDetailedFilterState[kind][color] = control.checked;
+            }
+        }
+        currentPdfFilters();
+    }
+    if (rerender) rerenderPdfFilters();
+}
+async function pdfFilterProfileRequest(url, options) {
+    const response = await fetch(url, options), body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || "Erreur de filtre PDF");
+    return body;
+}
+function setPdfFilterProfileStatus(message, error = false) {
+    pdfFilterProfileStatus.textContent = message;
+    pdfFilterProfileStatus.classList.toggle("error", error);
+}
+async function refreshPdfFilterProfiles(selected = savedPdfFilterProfiles.value) {
+    const result = await pdfFilterProfileRequest("/api/pdf-filter-profiles");
+    savedPdfFilterProfiles.replaceChildren(new Option("Aucun filtre sélectionné", ""));
+    for (const profile of result.profiles) savedPdfFilterProfiles.add(new Option(profile.name, profile.filename));
+    savedPdfFilterProfiles.value = result.profiles.some(profile => profile.filename === selected) ? selected : "";
+    return result;
+}
+async function savePdfFilterProfile() {
+    const name = pdfFilterProfileName.value.trim();
+    if (!name) throw new Error("Saisissez un nom de filtre PDF.");
+    const result = await pdfFilterProfileRequest("/api/pdf-filter-profiles", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: {
+            format: "mynavai-pdf-filter-profile", version: 1, name, filterState: pdfFilterStateSnapshot() } }) });
+    await refreshPdfFilterProfiles(result.filename);
+    setPdfFilterProfileStatus(`Filtre « ${result.name} » sauvegardé.`);
+}
+async function loadPdfFilterProfile() {
+    const filename = savedPdfFilterProfiles.value;
+    if (!filename) throw new Error("Sélectionnez un filtre PDF.");
+    const profile = await pdfFilterProfileRequest(`/api/pdf-filter-profiles/${encodeURIComponent(filename)}`);
+    applyPdfFilterState(profile.filterState);
+    pdfFilterProfileName.value = profile.name;
+    setPdfFilterProfileStatus(`Filtre « ${profile.name} » chargé.`);
+}
+async function updatePdfFilterProfile() {
+    const filename = savedPdfFilterProfiles.value;
+    if (!filename) throw new Error("Sélectionnez un filtre PDF.");
+    const name = savedPdfFilterProfiles.selectedOptions[0].textContent;
+    const result = await pdfFilterProfileRequest(`/api/pdf-filter-profiles/${encodeURIComponent(filename)}`, { method: "PUT",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: {
+            format: "mynavai-pdf-filter-profile", version: 1, name, filterState: pdfFilterStateSnapshot() } }) });
+    pdfFilterProfileName.value = result.name;
+    setPdfFilterProfileStatus(`Filtre « ${result.name} » mis à jour.`);
+}
+async function deletePdfFilterProfile() {
+    const filename = savedPdfFilterProfiles.value;
+    if (!filename) throw new Error("Sélectionnez un filtre PDF.");
+    const name = savedPdfFilterProfiles.selectedOptions[0].textContent;
+    await pdfFilterProfileRequest(`/api/pdf-filter-profiles/${encodeURIComponent(filename)}`, { method: "DELETE" });
+    await refreshPdfFilterProfiles();
+    setPdfFilterProfileStatus(`Filtre « ${name} » supprimé.`);
+}
+function profileAction(action) { return () => action().catch(error => setPdfFilterProfileStatus(error.message, true)); }
+document.getElementById("savePdfFilterProfile").addEventListener("click", profileAction(savePdfFilterProfile));
+document.getElementById("loadPdfFilterProfile").addEventListener("click", profileAction(loadPdfFilterProfile));
+document.getElementById("updatePdfFilterProfile").addEventListener("click", profileAction(updatePdfFilterProfile));
+document.getElementById("deletePdfFilterProfile").addEventListener("click", profileAction(deletePdfFilterProfile));
+refreshPdfFilterProfiles().catch(error => setPdfFilterProfileStatus(error.message, true));
 // Independent startup read; does not apply any profile or change navigation inputs.
 refreshAircraftList().catch(error => { aircraftStorageStatus.textContent = error.message; });
 

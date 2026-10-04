@@ -6,7 +6,7 @@ const path = require("node:path");
 const { createServer } = require("../server.js");
 const { loadSiaModel } = require("../js/sia-loader.mjs");
 const { createRouteAirspaceCache, recalculateNavLog, qnhAltitudeToPressureAltitudeFt, aerodromeRadio, endpointAerodromeRadio, transitRadio, formatLegAirspace,
-    navLogRadioAndAirspace } = require("../js/sia-navlog.mjs");
+    navLogRadioAndAirspace, atisMetadataForAerodrome, extractAtisTelephone } = require("../js/sia-navlog.mjs");
 const { deriveAixmBoundary, boundaryGeoJson } = require("../js/sia-geometry.mjs");
 const { buildRasAssociations, buildCtrAssociations } = require("../js/sia-ras.mjs");
 
@@ -86,10 +86,10 @@ const sia = `<?xml version="1.0" encoding="ISO-8859-1"?>
 <EspaceS><Espace pk="e1" lk="[LF][CTR TEST]"><TypeEspace>CTR</TypeEspace><Nom>CTR TEST</Nom></Espace></EspaceS>
 <PartieS><Partie pk="p1"><Espace pk="e1"/><NomUsuel>TEST</NomUsuel><NumeroPartie>10</NumeroPartie><Contour>1,grc(43 3:0m:=)</Contour><Geometrie>43,3\n43,4\n44,4\n44,3\n43,3</Geometrie></Partie></PartieS>
 <VolumeS><Volume pk="v1"><Partie pk="p1"/><Classe>D</Classe><PlancherRefUnite>SFC</PlancherRefUnite><Plancher>0</Plancher><PlafondRefUnite>ft AMSL</PlafondRefUnite><Plafond>2500</Plafond></Volume></VolumeS>
-<AdS><Ad pk="ad1" lk="[LF][MT]"><AdCode>MT</AdCode><AdNomComplet>Montpellier</AdNomComplet><ArpLat>43.583261</ArpLat><ArpLong>3.961378</ArpLong></Ad></AdS>
+<AdS><Ad pk="ad1" lk="[LF][MT]"><AdCode>MT</AdCode><AdNomComplet>Montpellier</AdNomComplet><ArpLat>43.583261</ArpLat><ArpLong>3.961378</ArpLong></Ad><Ad pk="ad2" lk="[LF][MV]"><AdCode>MV</AdCode><AdNomComplet>Avignon</AdNomComplet><ArpLat>43.906581</ArpLat><ArpLong>4.902028</ArpLong></Ad></AdS>
 <RwyS><Rwy pk="r1"><Ad pk="ad1"/><Rwy>12L/30R</Rwy></Rwy></RwyS>
-<ServiceS><Service pk="srv1"><Ad pk="ad1"/><Espace pk="e1"/><Service>TWR</Service><IndicService>Tour</IndicService></Service><Service pk="srv2"><Ad pk="ad1"/><Service>TWR</Service><IndicService>Sol</IndicService></Service></ServiceS>
-<FrequenceS><Frequence pk="f1"><Service pk="srv1"/><Frequence>118.200</Frequence></Frequence><Frequence pk="f2"><Service pk="srv1"/><Frequence>118.775</Frequence></Frequence><Frequence pk="f3"><Service pk="srv2"/><Frequence>121.955</Frequence></Frequence></FrequenceS>
+<ServiceS><Service pk="srv1"><Ad pk="ad1"/><Espace pk="e1"/><Service>TWR</Service><IndicService>Tour</IndicService></Service><Service pk="srv2"><Ad pk="ad1"/><Service>TWR</Service><IndicService>Sol</IndicService></Service><Service pk="atis-mt"><Ad pk="ad1"/><Service>ATIS</Service><IndicLieu>MONTPELLIER</IndicLieu></Service><Service pk="atis-mv"><Ad pk="ad2"/><Service>ATIS</Service><IndicLieu>AVIGNON</IndicLieu></Service></ServiceS>
+<FrequenceS><Frequence pk="f1"><Service pk="srv1"/><Frequence>118.200</Frequence></Frequence><Frequence pk="f2"><Service pk="srv1"/><Frequence>118.775</Frequence></Frequence><Frequence pk="f3"><Service pk="srv2"/><Frequence>121.955</Frequence></Frequence><Frequence pk="f4"><Service pk="atis-mt"/><Frequence>124.130</Frequence><Remarque>TEL ATIS : 04 67 13 11 70</Remarque></Frequence><Frequence pk="f5"><Service pk="atis-mv"/><Frequence>120.830</Frequence><Remarque>TEL : 04 90 84 32 84</Remarque></Frequence></FrequenceS>
 </Situation></SiaExport>`;
 
 function response(text, status = 200) {
@@ -160,6 +160,27 @@ test("aerodrome radio distinguishes Tower from Sol and preserves multiple publis
     const result = aerodromeRadio(model, { latitude: 43.583261, longitude: 3.961378 });
     assert.equal(result.aerodrome.identity, "ad1");
     assert.deepEqual(result.entries, ["TWR 118.200 / 118.775", "SOL 121.955"]);
+});
+
+test("XML-SIA ATIS metadata retains LFMT/LFMV frequencies and phones only from their own ATIS records", async () => {
+    const model = await fixtureModel();
+    assert.deepEqual(atisMetadataForAerodrome(model, "LFMT"),
+        { identifier: "LFMT", frequencies: ["124.130"], phone: "04 67 13 11 70", reason: "xml-atis" });
+    assert.deepEqual(atisMetadataForAerodrome(model, "lfmv"),
+        { identifier: "LFMV", frequencies: ["120.830"], phone: "04 90 84 32 84", reason: "xml-atis" });
+});
+
+test("ATIS phone extraction accepts marked French spaced and compact forms without accepting unrelated service remarks", () => {
+    assert.equal(extractAtisTelephone("TEL ATIS : 04 67 13 11 70"), "04 67 13 11 70");
+    assert.equal(extractAtisTelephone("TEL : 04-90-84-32-84"), "04 90 84 32 84");
+    assert.equal(extractAtisTelephone("Diffusion. TEL 0320161954."), "03 20 16 19 54");
+    assert.equal(extractAtisTelephone("124.130 MHZ; code 1026"), "");
+    const aerodrome = { key: "xml:no-atis", source: { dataset: "XML-SIA" }, services: ["xml:twr"] };
+    const model = { aerodromes: new Map([[aerodrome.key, aerodrome]]),
+        aerodromesByIdentifier: new Map([["LFXX", [aerodrome.key]]]),
+        services: new Map([["xml:twr", { source: { dataset: "XML-SIA" }, type: "TWR", frequencies: [{ value: "118.200", remarks: "TEL : 01 23 45 67 89" }] }]]) };
+    assert.deepEqual(atisMetadataForAerodrome(model, "LFXX"),
+        { identifier: "LFXX", frequencies: [], phone: "", reason: "no-xml-atis" });
 });
 
 test("only exact first and last aerodrome identifiers add published service and runway", async () => {

@@ -149,6 +149,39 @@ export function decodeMetar(raw) {
     return lines.length ? lines.join("\n") : "Aucun groupe reconnu; consulter le message brut.";
 }
 
+// Current observation only: stop before trends/remarks so forecasts cannot fill gaps.
+export function navLogMetarFields(raw) {
+    const fields = { time: "", dewPoint: "", wind: "", visibility: "", temperature: "", qnh: "" };
+    const tokens = String(raw ?? "").trim().replace(/=$/, "").split(/\s+/);
+    if (tokens.includes("TAF") || tokens.includes("NIL")) return fields;
+    for (const token of tokens) {
+        if (/^(RMK|TEMPO|BECMG|NOSIG|FM\d{6})$/.test(token)) break;
+        let m;
+        if ((m = token.match(/^(\d{2})(\d{2})(\d{2})Z$/)) && +m[1] >= 1 && +m[1] <= 31 && +m[2] < 24 && +m[3] < 60)
+            fields.time ||= `${m[2]}:${m[3]}`;
+        else if (m = token.match(/^(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)$/)) {
+            const speed = value => m[4] === "KT" ? value : String(Math.round(Number(value) * 1.943844492)).padStart(2, "0");
+            fields.wind ||= `${m[1]} / ${speed(m[2])}${m[3] ? ` G${speed(m[3])}` : ""}`;
+        } else if (token === "CAVOK" || token === "9999") fields.visibility ||= "10 km+";
+        else if (/^\d{4}$/.test(token)) fields.visibility ||= `${Number(token) / 1000} km`;
+        else if (m = token.match(/^(M?\d{2}|\/\/)\/(M?\d{2}|\/\/)$/)) {
+            const temperature = value => value === "//" ? "" : String(value.startsWith("M") ? -Number(value.slice(1)) : Number(value));
+            fields.temperature ||= temperature(m[1]);
+            fields.dewPoint ||= temperature(m[2]);
+        } else if (m = token.match(/^Q(\d{4})$/)) fields.qnh ||= m[1];
+    }
+    return fields;
+}
+
+export function navLogEndpointWeather(locations, snapshot, identifier) {
+    const id = String(identifier ?? "").trim().toUpperCase();
+    const group = resolveReportingStations(locations, snapshot?.stations).find(group =>
+        group.locations.some(location => location.identifier === id));
+    const station = group?.station || null;
+    const row = snapshot?.stations?.find(row => row.id === station);
+    return { station, fields: navLogMetarFields(row?.metar?.[0]?.rawOb) };
+}
+
 export function decodeTaf(raw) {
     const tokens = String(raw ?? "").trim().split(/\s+/).filter(Boolean), lines = [];
     const station = tokens.find(t => /^[A-Z]{4}$/.test(t));
