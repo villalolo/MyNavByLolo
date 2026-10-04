@@ -988,7 +988,7 @@ test("fuel plan uses normal outbound and independent return regardless of Route 
 
     ui.element("includeReturnFuel").checked = true;
     ui.element("includeReturnFuel").handlers.change();
-    const returnLiters = ((outboundHours + returnHours) * consumption + 10 + 2) * 1.05;
+    const returnLiters = ((outboundHours + returnHours) * consumption + 10 + 2) * 1.05 + 3;
     const returnText = `Devis carburant : ${returnLiters.toFixed(1)} L — ${(returnLiters * 0.7).toFixed(1)} kg`;
     assert.equal(ui.element("fuelPlanDisplay").textContent, returnText);
     const returnAvailable = 525 - 310 - returnLiters * 0.7;
@@ -1029,6 +1029,39 @@ test("fuel plan uses normal outbound and independent return regardless of Route 
     ui.context.window.handlers.beforeprint();
     assert.equal(ui.element("printFuelPlanBlock").hidden, true);
     assert.equal(ui.element("printPassengerWeightBlock").hidden, true);
+});
+
+test("round-trip worksheet shares fuel and mass with NavLog and restores one-way on toggle", () => {
+    const ui = returnRouteClient();
+    ui.context.selectedSidebarDomain = "route";
+    ui.context.calculationSources = {};
+    ui.context.buildCalculationWorksheet = require("../js/calculation-worksheet.mjs").buildCalculationWorksheet;
+    ui.element("savedAircraft").value = "test-aircraft.json";
+    for (const [id, value] of Object.entries({ maxTakeoffWeightKg: 472.5, emptyWeightKg: 285,
+        fuelReserveL: 15, taxiFuelReserveL: 2.5 })) ui.element(id).value = String(value);
+    ui.element("fuelReserveL").handlers.input();
+    const check = () => {
+        ui.context.prepareNavigationSheet();
+        const model = ui.context.currentCalculationModel;
+        assert.equal(ui.element("printFuelPlan").textContent, fuelPlan.formatFuelPlan(model.fuelContext.plan));
+        assert.equal(ui.element("printPassengerWeight").textContent,
+            fuelPlan.formatAvailablePassengerWeightKg(model.massContext.availableWeightKg));
+        assert.equal(model.massContext.availableWeightText, ui.element("printPassengerWeight").textContent);
+        assert.equal(model.fuelContext.fuelReserveL, 15);
+        assert.equal(model.fuelContext.taxiFuelReserveL, 2.5);
+        assert.ok(model.checks.every(check => check.ok));
+        return model;
+    };
+    const one = check();
+    ui.element("includeReturnFuel").checked = true; ui.element("includeReturnFuel").handlers.change();
+    const round = check(); assert.equal(round.fuelContext.plan.returnTaxiFuelL, 3);
+    const liters = round.fuelContext.plan.fuelDepartureL;
+    toggleReturn(ui, true); assert.equal(check().fuelContext.plan.fuelDepartureL, liters);
+    toggleReturn(ui, false);
+    ui.element("includeReturnFuel").checked = false; ui.element("includeReturnFuel").handlers.change();
+    const restored = check();
+    assert.equal(restored.fuelContext.plan.fuelDepartureL, one.fuelContext.plan.fuelDepartureL);
+    assert.equal(restored.massContext.availableWeightKg, one.massContext.availableWeightKg);
 });
 
 test("return sidebar edits the displayed UUID and position updates preserve its altitude", () => {
@@ -1312,7 +1345,7 @@ test("wind and magnetic conditions round-trip while legacy routes default in the
     assert.equal(Number(ui.element("magneticDeclination").value), 0);
 });
 
-test("fuel input/speed events and print button use current navigation in waypoint order", async t => {
+test("fuel input/speed events and shared print renderer use current navigation in waypoint order", async t => {
     const f = await fixture(t), ui = client(f.base);
     ui.context.nmPerPdfUnit = 1;
     ui.context.waypoints = [
@@ -1331,11 +1364,8 @@ test("fuel input/speed events and print button use current navigation in waypoin
     ui.element("fuelConsumption").value = "36";
     ui.element("fuelConsumption").handlers.input();
     assert.equal(ui.element("totalFuel").textContent, "27.0 L");
-    await ui.click("printNavigation");
-    assert.equal(ui.element("navLogPreview").hidden, false);
+    ui.context.prepareNavigationSheet();
     assert.equal(ui.context.window.printCalls, 0);
-    await ui.click("navLogPreviewPrint");
-    assert.equal(ui.context.window.printCalls, 1);
     let rows = ui.element("printWaypointRows").children.filter(row => row.className.includes("navigationWaypointRow"));
     assert.deepEqual(rows.map(row => row.children[1].textContent), ["Zulu", "Alpha <tag>", "Bravo"]);
     assert.equal(rows[0].children[7].textContent, "0.0");
@@ -1403,7 +1433,7 @@ test("UI units and editable Fb stay synchronized while navigation remains canoni
     assert.ok(!ui.element("totalTime").textContent.includes("NaN"));
 
     ui.element("fuelConsumption").value = "18";
-    await ui.click("printNavigation");
+    ui.context.prepareNavigationSheet();
     assert.equal(ui.element("printSpeed").textContent, "150 km/h");
     assert.equal(navigationSheet.baseFactorFromSpeed(Number(ui.element("aircraftSpeed").value)), 0.4);
     assert.equal(ui.element("printWaypointRows").children.at(-1).children[2].textContent.endsWith(" km"), true);
@@ -1550,7 +1580,7 @@ test("aircraft selection recalculates navigation, print header and independent r
     await ui.element("savedAircraft").handlers.change();
     const initialFuel = ui.context.waypoints[1].cumulativeFuelLiters;
     const initialTime = ui.context.waypoints[1].cumulativeTimeHours;
-    await ui.click("printNavigation");
+    ui.context.prepareNavigationSheet();
     assert.equal(ui.element("aircraftName").value, "KR2S");
     assert.equal(ui.element("printAircraftRegistration").textContent, "F-JABC");
     assert.equal(ui.element("printRegistrationBlock").hidden, false);
@@ -1570,7 +1600,7 @@ test("aircraft selection recalculates navigation, print header and independent r
     assert.ok(Math.abs(ui.context.waypoints[1].cumulativeFuelLiters - initialFuel * 0.75) < 1e-12);
     assert.ok(Math.abs(ui.context.waypoints[1].legFuelLiters - initialFuel * 0.75) < 1e-12);
     assert.equal(ui.element("totalFuel").textContent, `${(initialFuel * 0.75).toFixed(1)} L`);
-    await ui.click("printNavigation");
+    ui.context.prepareNavigationSheet();
     assert.equal(ui.element("aircraftName").value, "KR2S");
     assert.equal(ui.element("printRegistrationBlock").hidden, true);
     ui.context.window.confirm = () => false;
@@ -1584,7 +1614,7 @@ test("aircraft selection recalculates navigation, print header and independent r
     assert.equal(Number(ui.element("fuelConsumption").value), 18);
     assert.equal(ui.context.waypoints[1].cumulativeFuelLiters, initialFuel);
     assert.equal(ui.element("savedAircraft").value, "");
-    await ui.click("printNavigation");
+    ui.context.prepareNavigationSheet();
     assert.equal(ui.element("printRegistrationBlock").hidden, true);
     const snapshot = (await f.request("/api/routes/Snapshot.json")).data;
     assert.equal(snapshot.speedKt, 90);

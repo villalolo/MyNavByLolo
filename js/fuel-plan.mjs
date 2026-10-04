@@ -1,5 +1,6 @@
 export const FUEL_DENSITY_KG_PER_L = 0.7;
 export const FUEL_MARGIN_FACTOR = 1.05;
+export const RETURN_TAXI_FUEL_L = 3;
 
 export function calculateFuelPlan({ outboundTimeHours, returnTimeHours,
     fuelConsumptionLph, fuelReserveL, taxiFuelReserveL, includeReturnFuel = false }) {
@@ -9,9 +10,12 @@ export function calculateFuelPlan({ outboundTimeHours, returnTimeHours,
     if (includeReturnFuel && (!Number.isFinite(returnTimeHours) || returnTimeHours < 0)) return null;
     const outboundFuelL = outboundTimeHours * fuelConsumptionLph;
     const returnFuelL = includeReturnFuel ? returnTimeHours * fuelConsumptionLph : 0;
-    const fuelDepartureL = (outboundFuelL + returnFuelL + fuelReserveL + taxiFuelReserveL) * FUEL_MARGIN_FACTOR;
+    const returnTaxiFuelL = includeReturnFuel ? RETURN_TAXI_FUEL_L : 0;
+    const fuelWithMarginL = (outboundFuelL + returnFuelL + fuelReserveL + taxiFuelReserveL) * FUEL_MARGIN_FACTOR;
+    // Keep the existing margin unchanged; the new rule adds exactly 3 L to the prior plan.
+    const fuelDepartureL = fuelWithMarginL + returnTaxiFuelL;
     if (!Number.isFinite(fuelDepartureL)) return null;
-    return { outboundFuelL, returnFuelL, fuelDepartureL,
+    return { outboundFuelL, returnFuelL, returnTaxiFuelL, fuelWithMarginL, fuelDepartureL,
         fuelMassKg: fuelDepartureL * FUEL_DENSITY_KG_PER_L };
 }
 

@@ -5,16 +5,18 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1.0">
 
-    <title>MyNavAI</title>
+    <title>LoloNavLog</title>
 
+    <link rel="stylesheet" href="css/calculations.css">
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/print-composer.css">
 </head>
 
 <body>
 
 <header id="toolbar">
 
-    <strong>MyNavAI</strong>
+    <strong>LoloNavLog</strong>
 
     <div class="toolbar-separator"></div>
 
@@ -23,6 +25,7 @@
     <button id="zoomReset">100%</button>
     <button id="centerRoute">Centrer sur la route</button>
     <button id="weatherRefresh" type="button" hidden>Actualiser</button>
+    <button id="notamRefresh" type="button" hidden>Actualiser</button>
     <details id="pdfDisplayFilters">
         <summary>FILTRE PDF</summary>
         <div class="pdfFilterMenu">
@@ -96,7 +99,10 @@
         <button type="button" class="domainButton selected" data-domain="route" aria-selected="true">ROUTE</button>
         <button type="button" class="domainButton" data-domain="aircraft" aria-selected="false">AIRCRAFT</button>
         <button type="button" class="domainButton" data-domain="meteo" aria-selected="false">METEO</button>
+        <button type="button" class="domainButton" data-domain="notam" aria-selected="false">NOTAM</button>
         <button type="button" class="domainButton" data-domain="carte" aria-selected="false">CARTE</button>
+        <button type="button" class="domainButton" data-domain="calculs" aria-selected="false">CALCULS</button>
+        <button type="button" class="domainButton" data-domain="imprimer" aria-selected="false">IMPRIMER</button>
     </nav>
 
     <aside id="contextPanel">
@@ -106,8 +112,6 @@
           <label for="routeName">Nom de la route</label>
           <input id="routeName" type="text" maxlength="50" placeholder="Ex. Candillargues - Nîmes">
           <button id="saveRoute">Sauver la route</button>
-          <button id="printNavigation" type="button">Imprimer la navigation</button>
-          <button id="printMap" type="button">Imprimer la carte</button>
           <label><input id="reverseRoute" type="checkbox"> Route inverse</label>
           <label><input id="includeReturnFuel" type="checkbox"> Prévoir le retour</label>
           <label for="savedRoutes">Routes sauvegardées</label>
@@ -253,6 +257,62 @@
         <p id="windError" role="status"></p>
         <p>Vent météorologique exprimé par sa direction de provenance.</p>
       </section>
+      <section id="notamPanel" class="domainPanel" data-domain-panel="notam" hidden>
+        <h2>NOTAM</h2>
+        <nav id="notamSubNavigation" class="notamSubNavigation" aria-label="Vues NOTAM">
+          <button id="notamSubtab" type="button" aria-selected="true" class="selected">NOTAM</button>
+          <button id="supAipSubtab" type="button" aria-selected="false">SUP AIP</button>
+        </nav>
+        <p>Briefing public SOFIA pour le trajet effectif.</p>
+        <p>Filtrage local, r&eacute;versible, sans nouvelle requ&ecirc;te SOFIA.</p>
+        <section id="notamFilterPanel" aria-labelledby="notamFilterTitle">
+          <h3 id="notamFilterTitle">Filtres</h3>
+          <fieldset><legend>Altitude</legend>
+            <div class="notamFilterRow"><label for="notamAltitudeMin">De</label><select id="notamAltitudeMin"><option value="0">SFC</option><option value="50">FL050</option><option value="100">FL100</option><option value="195">FL195</option></select>
+            <label for="notamAltitudeMax">&agrave;</label><select id="notamAltitudeMax"><option value="50">FL050</option><option value="100">FL100</option><option value="195">FL195</option><option value="999">FL999</option></select></div>
+            <label><input id="notamAllAltitudes" type="checkbox"> Toutes altitudes</label>
+          </fieldset>
+          <fieldset><legend>Distance route</legend>
+            <label for="notamDistanceNm">Corridor (NM)</label><input id="notamDistanceNm" type="number" min="0" max="999" step="1" value="20">
+            <label><input id="notamAllDistances" type="checkbox"> Toutes distances</label>
+          </fieldset>
+          <fieldset><legend>R&egrave;gles</legend>
+            <label><input id="notamVfr" type="checkbox" checked> VFR</label>
+            <label><input id="notamIfr" type="checkbox"> IFR</label>
+          </fieldset>
+          <fieldset><legend>Obstacles</legend>
+            <label><input id="notamObstacles" type="checkbox" checked> Afficher</label>
+            <label for="notamObstacleMinFt">Minimum (ft AGL)</label><input id="notamObstacleMinFt" type="number" min="0" max="50000" step="1" value="500">
+          </fieldset>
+          <label class="notamFilterCheck"><input id="notamPerm" type="checkbox"> PERM</label>
+          <fieldset><legend>Cat&eacute;gories</legend>
+            <label><input class="notamCategoryFilter" data-notam-category="airspace" type="checkbox" checked> Restrictions / espaces</label>
+            <label><input class="notamCategoryFilter" data-notam-category="warnings" type="checkbox" checked> Avertissements / activit&eacute;s</label>
+            <label><input class="notamCategoryFilter" data-notam-category="ats" type="checkbox" checked> ATS / fr&eacute;quences</label>
+            <label><input class="notamCategoryFilter" data-notam-category="aerodrome" type="checkbox" checked> Informations a&eacute;rodrome</label>
+            <label><input class="notamCategoryFilter" data-notam-category="obstacles" type="checkbox" checked> Obstacles</label>
+            <label><input class="notamCategoryFilter" data-notam-category="navaids" type="checkbox" checked> Navaids / GNSS</label>
+            <label><input class="notamCategoryFilter" data-notam-category="lighting" type="checkbox" checked> Balisage</label>
+            <label><input class="notamCategoryFilter" data-notam-category="ifrProcedures" type="checkbox"> Proc&eacute;dures IFR</label>
+            <label><input class="notamCategoryFilter" data-notam-category="generalFir" type="checkbox"> Informations g&eacute;n&eacute;rales FIR</label>
+            <label><input class="notamCategoryFilter" data-notam-category="transitGround" type="checkbox"> Sol a&eacute;rodromes de transit</label>
+          </fieldset>
+          <button id="notamResetFilters" type="button">Filtres par d&eacute;faut</button>
+          <button id="notamClearAllFilters" type="button">Supprimer tous les filtres</button>
+          <dl id="notamFilterCounters" class="notamFilterCounters">
+            <div><dt>SOFIA</dt><dd id="notamTotalCount">0</dd></div>
+            <div><dt>Affich&eacute;s</dt><dd id="notamVisibleCount">0</dd></div>
+            <div><dt>Masqu&eacute;s</dt><dd id="notamHiddenCount">0</dd></div>
+            <div><dt>Prudence</dt><dd id="notamUncertainCount">0</dd></div>
+          </dl>
+        </section>
+        <section id="supAipSidebarSummary" class="supAipSidebarSummary" hidden aria-labelledby="supAipSidebarTitle">
+          <h3 id="supAipSidebarTitle">SUP AIP</h3>
+          <dl><div><dt>Publications</dt><dd id="supAipPublicationCount">0</dd></div><div><dt>NOTAM sources</dt><dd id="supAipSourceCount">0</dd></div></dl>
+          <p>Les publications sont extraites du briefing NOTAM courant.</p>
+        </section>
+        <p id="notamSidebarStatus" role="status" aria-live="polite">Pas encore charg&eacute;</p>
+      </section>
       <section id="cartePanel" class="domainPanel" data-domain-panel="carte" hidden>
         <h2>Carte</h2>
         <section id="pdfFilterProfiles" aria-labelledby="pdfFilterProfilesTitle">
@@ -270,9 +330,50 @@
           <p id="pdfFilterProfileStatus" role="status"></p>
         </section>
       </section>
+      <section id="calculsPanel" class="domainPanel" data-domain-panel="calculs" hidden>
+        <h2>Calculs</h2>
+        <p>Audit des résultats actuels et fiche de révision : navigation par branche et devis carburant.</p>
+        <button id="openPrintComposer" type="button">Préparer l’impression</button>
+        <p>Document sur plusieurs pages. Les valeurs se mettent à jour avec la route et les réglages.</p>
+      </section>
+      <section id="imprimerPanel" class="domainPanel" data-domain-panel="imprimer" hidden>
+        <h2>Imprimer</h2>
+        <p>Sélectionnez les documents, vérifiez l’aperçu, puis imprimez le dossier.</p>
+        <p>La fiche de navigation et la carte actuelle sont sélectionnées au départ. Chaque document peut occuper plusieurs pages.</p>
+      </section>
     </aside>
 
     <main id="viewer">
+      <section id="printComposerView" aria-label="Composer l’impression" hidden>
+        <h1>IMPRIMER</h1>
+        <fieldset id="printDocumentSelection"><legend>Éléments à inclure</legend>
+          <label><input type="checkbox" data-print-item="navlog" checked> Fiche de navigation / NavLog</label>
+          <label><input type="checkbox" data-print-item="weather"> Météo METAR / TAF</label>
+          <label><input type="checkbox" data-print-item="aircraft"> Données appareil</label>
+          <label><input type="checkbox" data-print-item="map" checked> Carte principale / état actuel + navigation</label>
+          <div id="printFilterProfiles"></div>
+          <label><input type="checkbox" data-print-item="calculations"> Feuille de calculs</label>
+        </fieldset>
+        <div class="printComposerActions">
+          <button id="refreshPrintPreview" type="button">Actualiser l’aperçu</button>
+          <button id="refreshPrintWeather" type="button">Actualiser la météo</button>
+          <button id="printComposedDocuments" type="button" disabled>Imprimer</button>
+        </div>
+        <p id="printCompositionStatus" role="status" aria-live="polite"></p>
+        <div id="printCompositionErrors"></div>
+        <h2>Aperçu</h2>
+        <div id="printCompositionPreview"></div>
+      </section>
+      <section id="calculationsView" aria-label="Calculs de navigation" hidden><article id="calculationWorksheet"></article></section>
+      <section id="notamView" aria-label="NOTAM SOFIA" hidden>
+        <header class="notamViewHeader"><div><h1>NOTAM — SOFIA + FILTRE LOCAL</h1>
+          <p>Données brutes SOFIA conservées ; filtrage LoloNavLog réversible.</p></div></header>
+        <div id="notamStatus" role="status" aria-live="polite">Pas encore chargé</div>
+        <div id="notamContent"></div>
+      </section>
+      <section id="supAipView" aria-label="Publications SUP AIP" hidden>
+        <div id="supAipContent"></div>
+      </section>
       <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg></div>
       <section id="weatherView" aria-label="Météo sur la route" hidden>
         <header class="weatherViewHeader"><div><h1>Météo sur la route</h1><p>METAR et TAF des aérodromes proches de la route.</p></div></header>
@@ -289,15 +390,9 @@
 </div>
 
 <section id="navLogPreview" aria-label="Aperçu du NavLog" hidden>
-    <nav id="navLogPreviewToolbar" aria-label="Actions de l’aperçu">
-        <button id="navLogPreviewBack" type="button">← Retour</button>
-        <div class="navLogPreviewActions">
-            <button id="navLogPreviewPrint" type="button">Imprimer</button>
-        </div>
-    </nav>
     <div id="navLogPreviewContent">
 <section id="navigationPrintSheet" class="navLogPreviewPage" aria-label="Feuille de navigation">
-    <h1>MyNavAI</h1>
+    <h1>LoloNavLog</h1>
     <h2 id="printRouteName"></h2>
     <p id="printReturnRoute" hidden><strong>ROUTE RETOUR</strong></p>
     <dl class="printSummary">

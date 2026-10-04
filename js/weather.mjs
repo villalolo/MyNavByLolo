@@ -113,10 +113,22 @@ function clouds(token) {
     if (token === "NCD") return "Aucun nuage détecté par le système automatique.";
     if (token === "SKC") return "Ciel clair.";
     if (token === "CLR") return "Aucun nuage sous 12 000 ft selon le code américain CLR.";
-    const m = token.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)?([A-Z]{3})?$/);
+    const m = token.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)?(CB|TCU)?$/);
+    if (m?.[3] && !["CB", "TCU"].includes(m[3])) return null;
+    if (m?.[1] === "VV" && m[3]) return null;
     if (!m) return null;
     const cover = { FEW:"nuages épars", SCT:"nuages dispersés", BKN:"ciel fragmenté", OVC:"ciel couvert", VV:"visibilité verticale" }[m[1]];
-    return `${cover}${m[2] && m[2] !== "///" ? ` vers ${Number(m[2]) * 100} ft` : ""}${m[3] ? `, type ${m[3]}` : ""}.`;
+    const type = m[3] === "CB" ? "\u26a0 Cumulonimbus (CB)" : m[3] === "TCU" ? "\u26a0 Cumulus congestus (TCU)" : "";
+    return `${type ? `${type} \u2014 ` : ""}${cover}${m[2] && m[2] !== "///" ? ` vers ${Number(m[2]) * 100} ft` : ""}.`;
+}
+function tafTemperatureExtreme(token) {
+    const m = token.match(/^T([XN])(M?\d{2})\/(\d{2})(\d{2})Z$/);
+    if (!m) return null;
+    const day = Number(m[3]), hour = Number(m[4]);
+    if (day < 1 || day > 31 || hour > 23) return null;
+    const value = m[2].startsWith("M") ? `\u2212${Number(m[2].slice(1))}` : String(Number(m[2]));
+    const label = m[1] === "X" ? "maximale" : "minimale";
+    return `Temp\u00e9rature ${label} pr\u00e9vue : ${value} \u00b0C le ${String(day).padStart(2, "0")} \u00e0 ${String(hour).padStart(2, "0")}:00 UTC.`;
 }
 function decodeConditions(tokens) {
     const out = [], unknown = [];
@@ -197,7 +209,8 @@ export function decodeTaf(raw) {
         const period = token.match(/^(\d{2})(\d{2})\/(\d{2})(\d{2})$/);
         if (period && token !== validity) { lines.push(`• Période : jour ${period[1]} ${period[2]} UTC au jour ${period[3]} ${period[4]} UTC.`); continue; }
         if (/^\d{4}\/\d{4}$/.test(token) || /^(TAF|AMD|COR)$/.test(token) || token === station || /^\d{6}Z$/.test(token)) continue;
-        const decoded = decodeConditions([token]);
+        const extreme = tafTemperatureExtreme(token);
+        const decoded = extreme ? [extreme] : decodeConditions([token]);
         if (decoded.length) lines.push(...decoded.map(line => `• ${line}`));
     }
     if (!lines.length) lines.push("Aucun groupe reconnu; consulter le message brut.");

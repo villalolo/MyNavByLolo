@@ -88,12 +88,13 @@ test('fresh PDF rendering retains exact filter callback and composites SVG at th
     assert.equal(canvas.width, p.pixelWidth);
 });
 
-test('map printing is a separate iframe document; navigation-sheet print remains its own action', () => {
+test('composed map printing reuses the map document and retired Route actions are absent', () => {
     const app = fs.readFileSync('js/app.js', 'utf8');
     const source = fs.readFileSync('js/map-print.mjs', 'utf8');
     const html = fs.readFileSync('index.html', 'utf8');
-    assert.match(html, /id="printMap"[^>]*>Imprimer la carte/);
-    assert.match(app, /window.addEventListener\("beforeprint", prepareNavigationSheet\)/);
+    assert.doesNotMatch(html, /id="printMap"|id="printNavigation"/);
+    assert.match(app, /window.addEventListener\("beforeprint", \(\) => \{\s*prepareNavigationSheet\(\)/);
+    assert.match(app, /buildMapPrintDocument\(canvas, plan, title\)/);
     assert.match(source, /createElement\("iframe"\)/);
     assert.match(source, /routeName.value.trim\(\)/);
     assert.match(source, /reverseRoute.checked.*" — ROUTE RETOUR"/);

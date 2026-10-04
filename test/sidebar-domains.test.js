@@ -24,7 +24,7 @@ function controls() {
 test("ROUTE is the default and exactly one domain is visible", () => {
     const ui = controls();
     assert.equal(selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, ui.buttons, ui.panels), "route");
-    assert.deepEqual(Object.values(ui.panels).map(panel => panel.hidden), [false, true, true, true]);
+    assert.deepEqual(Object.values(ui.panels).map(panel => panel.hidden), [false, true, true, true, true, true, true]);
     assert.equal(ui.buttons.route.attributes["aria-selected"], "true");
     assert.equal(ui.buttons.route.classes.has("selected"), true);
 });
@@ -51,7 +51,7 @@ test("domain panels own the existing single controls", () => {
     const aircraft = html.slice(html.indexOf('id="aircraftPanel"'), html.indexOf('id="meteoPanel"'));
     const meteo = html.slice(html.indexOf('id="meteoPanel"'), html.indexOf('id="cartePanel"'));
     const carte = html.slice(html.indexOf('id="cartePanel"'), html.indexOf('<main id="viewer"'));
-    for (const id of ["routeName", "waypointList", "magneticDeclination", "totalTime", "printNavigation"])
+    for (const id of ["routeName", "waypointList", "magneticDeclination", "totalTime"])
         assert.ok(route.includes(`id="${id}"`), id);
     for (const id of ["savedAircraft", "aircraftSpeed", "fuelConsumption"])
         assert.ok(aircraft.includes(`id="${id}"`), id);
@@ -71,4 +71,59 @@ test("CARTE follows METEO and only METEO activates the central weather view", ()
     assert.match(app, /setWeatherMode\(domain === "meteo"\)/);
     assert.match(app, /cartePanel\.prepend\(calibrateBtn, document\.getElementById\("pdfDisplayFilters"\)\)/);
     assert.ok(html.indexOf('id="centerRoute"') < html.indexOf('id="domainSelector"'));
+});
+
+test("NOTAM follows METEO and precedes CARTE", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+    assert.ok(html.indexOf('data-domain="notam"') > html.indexOf('data-domain="meteo"'));
+    assert.ok(html.indexOf('data-domain="notam"') < html.indexOf('data-domain="carte"'));
+    assert.match(html, /id="notamView"/);
+    assert.match(html, /Donn[ée]es brutes SOFIA[^<]*filtrage LoloNavLog/);
+    const panel = html.slice(html.indexOf('id="notamPanel"'), html.indexOf('id="cartePanel"'));
+    assert.ok(panel.indexOf('id="notamFilterPanel"') >= 0);
+    assert.ok(panel.indexOf('id="notamAltitudeMin"') >= 0);
+    assert.ok(panel.indexOf('id="notamResetFilters"') >= 0);
+    assert.ok(html.indexOf('id="notamFilterPanel"') < html.indexOf('id="notamView"'));
+    const view = html.slice(html.indexOf('id="notamView"'));
+    assert.ok(view.indexOf('id="notamContent"') >= 0);
+    assert.equal(view.indexOf('id="notamFilterPanel"'), -1);
+});
+
+test("NOTAM contains internal NOTAM and SUP AIP views without a new main domain", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+    const app = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
+    const panel = html.slice(html.indexOf('id="notamPanel"'), html.indexOf('id="cartePanel"'));
+    assert.match(panel, /id="notamSubNavigation"/);
+    assert.match(panel, /id="notamSubtab"[^>]*>NOTAM/);
+    assert.match(panel, /id="supAipSubtab"[^>]*>SUP AIP/);
+    assert.match(html, /id="supAipView"/);
+    assert.doesNotMatch(html, /data-domain="supAip"/);
+    assert.match(app, /setNotamSubtab\("supAip"\)/);
+    assert.match(app, /notamViewMode === "notam"/);
+});
+
+test("SUP AIP switching stays local, preserves the briefing, and carries stale state", () => {
+    const app = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
+    const subtabBody = app.slice(app.indexOf("function setNotamSubtab"), app.indexOf("function renderNotamResult"));
+    assert.doesNotMatch(subtabBody, /loadNotam\s*\(/);
+    assert.match(subtabBody, /renderSupAipView\(\)/);
+    assert.match(app, /aggregateLocalSiaPublications\(notamResult, \{ evaluations: notamFilterResult\?\.evaluations \|\| \[\] \}\)/);
+    assert.match(app, /notamResultStale/);
+    assert.match(app, /Trajet modifi.{0,8}actualisation NOTAM n.{0,5}cessaire/);
+    assert.match(app, /Aucun briefing NOTAM charg.{0,3}/);
+    assert.match(app, /Aucun SUP AIP r.{0,8} dans les NOTAM du briefing courant/);
+});
+
+test("NOTAM filter buttons expose default and fully permissive local profiles", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+    const app = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
+    const panel = html.slice(html.indexOf('id="notamFilterPanel"'), html.indexOf('id="supAipSidebarSummary"'));
+    assert.match(panel, /id="notamResetFilters"[^>]*>Filtres par d(?:&eacute;|é)faut/);
+    assert.match(panel, /id="notamClearAllFilters"[^>]*>Supprimer tous les filtres/);
+    assert.doesNotMatch(app, /Afficher les NOTAM masqu/);
+    const handlerStart = app.indexOf('document.getElementById("notamResetFilters")');
+    const handlers = app.slice(handlerStart, app.indexOf('document.getElementById("notamSubtab")', handlerStart));
+    assert.match(handlers, /setNotamFilterProfile\(createLocalNotamFilters\)/);
+    assert.match(handlers, /setNotamFilterProfile\(createPermissiveLocalNotamFilters\)/);
+    assert.doesNotMatch(handlers, /loadNotam|fetch\s*\(/);
 });

@@ -20,8 +20,8 @@ test("return fuel plan uses independent wind-corrected times instead of doubling
         fuelConsumptionLph: 20, fuelReserveL: 8, taxiFuelReserveL: 2, includeReturnFuel: true });
     assert.equal(plan.outboundFuelL, 20);
     assert.equal(plan.returnFuelL, 30);
-    assert.ok(Math.abs(plan.fuelDepartureL - 63) < 1e-12);
-    assert.ok(Math.abs(plan.fuelMassKg - 44.1) < 1e-12);
+    assert.ok(Math.abs(plan.fuelDepartureL - 66) < 1e-12);
+    assert.ok(Math.abs(plan.fuelMassKg - 46.2) < 1e-12);
 });
 
 test("missing data is mode-sensitive and never returns a partial plan", () => {

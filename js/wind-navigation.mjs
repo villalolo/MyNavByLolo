@@ -31,13 +31,17 @@ export function solveWindTriangle(trueCourseDeg, tasKt, windFromDeg, windSpeedKt
     const airEast = groundSpeedKt * courseEast - windEast;
     const airNorth = groundSpeedKt * courseNorth - windNorth;
     const trueHeadingDeg = normalize360(Math.atan2(airEast, airNorth) * 180 / Math.PI);
-    return { achievable: true, trueHeadingDeg, groundSpeedKt };
+    return { achievable: true, trueHeadingDeg, groundSpeedKt,
+        audit: { courseEast, courseNorth, windEast, windNorth, alongWind, crossWind,
+            remaining, airEast, airNorth, windToDeg: normalize360(windFromDeg + 180),
+            correctionDeg: ((trueHeadingDeg - trueCourseDeg + 540) % 360) - 180 } };
 }
 
 export function applyWindNavigation(waypoints, { tasKt, windDirectionTrueDeg,
     windSpeedKt, magneticDeclinationDeg }) {
     for (let index = 0; index < waypoints.length; index++) {
         const waypoint = waypoints[index];
+        waypoint.windCalculation = null;
         if (index === waypoints.length - 1) {
             waypoint.trueHeading = null;
             waypoint.magneticHeading = null;
@@ -54,6 +58,7 @@ export function applyWindNavigation(waypoints, { tasKt, windDirectionTrueDeg,
         }
         const result = solveWindTriangle(waypoint.trueTrack, tasKt,
             windDirectionTrueDeg, windSpeedKt);
+        waypoint.windCalculation = result.audit ?? null;
         waypoint.windTriangleAchievable = result.achievable;
         waypoint.trueHeading = result.achievable ? result.trueHeadingDeg : null;
         waypoint.magneticHeading = result.achievable

@@ -102,8 +102,8 @@ test("NavLog reuses cached weather without fetching; initial and concurrent load
     assert.equal(requests, 3, "explicit refresh is not swallowed by pending cache reuse");
 });
 test("preview and beforeprint use same renderer without writing navigation wind or calculations", () => {
-    assert.match(app, /beforeprint", prepareNavigationSheet/);
-    assert.match(app, /await loadRouteWeather\(false\)/);
+    assert.match(app, /beforeprint", \(\) => \{\s*prepareNavigationSheet\(\)/);
+    assert.match(app, /if \(weatherPending\) await weatherPending/);
     const renderer = app.slice(app.indexOf("function prefillNavLogWeather()"), app.indexOf("function prepareNavigationSheet()"));
     assert.doesNotMatch(renderer, /fetch\(|canonicalWind|applyWindNavigation|recalculateNavLog|calculateNavigation|\.qnh\s*=/);
     const { context } = rendererContext();

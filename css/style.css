@@ -1392,3 +1392,75 @@ dialog legend { color: var(--text-secondary); }
     .printAtis .atisWriting th { text-align: left; }
     .printAtis .atisSourceLabel { white-space: pre-line; font-size: 4.5pt; line-height: 1.15; }
 }
+/* NOTAM raw SOFIA view */
+#notamView {
+    overflow-y: auto;
+    height: 100%;
+    padding: 1.25rem;
+    box-sizing: border-box;
+    background: #ececec;
+    color: #111827;
+}
+.notamViewHeader { border-bottom: 1px solid #cbd5e1; margin-bottom: 1rem; }
+.notamViewHeader h1 { margin: 0; }
+.notamSummary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: .45rem .9rem;
+    margin: 0 0 1rem;
+}
+.notamSummary div { border: 1px solid #d8dee8; border-radius: .35rem; padding: .45rem .6rem; background: #fff; }
+.notamSummary dt { color: #334155; font-size: .78rem; }
+.notamSummary dd { margin: .15rem 0 0; color: #111827; font-weight: 600; overflow-wrap: anywhere; }
+#notamView details { margin: .5rem 0; }
+#notamView details > summary { cursor: pointer; font-weight: 700; padding: .4rem; }
+#notamView > #notamContent > details {
+    background: #f7f7f7;
+    box-shadow: inset 0 0 0 1px #d1d5db;
+}
+#notamView .notamCategory {
+    background: #fafafa;
+    box-shadow: inset 0 1px 0 #e5e7eb;
+}
+.notamCategory { margin-left: 1rem !important; }
+.notamItem { border: 1px solid #d8dee8; border-radius: .35rem; margin: .45rem 0; padding: .5rem; background: #fff; }
+.notamItem h4 { margin: 0 0 .35rem; font-size: .92rem; }
+.notamItem pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: #111827; font: .82rem/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.notamWarning { border-left: .3rem solid #b45309; background: #fff7ed; padding: .65rem; }
+#notamStatus.error, #notamSidebarStatus.error { color: #b42318; }
+#notamFilterPanel { margin: .8rem 0; font-size: .82rem; }
+#notamFilterPanel fieldset { border: 1px solid #cbd5e1; border-radius: .35rem; margin: .55rem 0; padding: .45rem .55rem; }
+#notamFilterPanel legend { font-weight: 700; padding: 0 .2rem; }
+#notamFilterPanel label { display: block; margin: .25rem 0; }
+#notamFilterPanel input[type="number"], #notamFilterPanel select { max-width: 6.5rem; box-sizing: border-box; }
+#notamFilterPanel .notamFilterRow { display: flex; align-items: center; gap: .25rem; }
+#notamFilterPanel .notamFilterRow label { display: inline; margin: 0; }
+#notamFilterPanel button { width: 100%; margin: .35rem 0; }
+.notamFilterCounters { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem; margin: .6rem 0; }
+.notamFilterCounters div { border: 1px solid #cbd5e1; border-radius: .25rem; padding: .25rem .35rem; background: #fff; }
+.notamFilterCounters dt { color: #334155; font-size: .72rem; }
+.notamFilterCounters dd { margin: 0; color: #111827; font-weight: 700; }
+.notamUncertainBadge { display: inline-block; margin-left: .45rem; border-radius: .25rem; padding: .1rem .3rem; color: #854d0e; background: #fef3c7; font-size: .72rem; font-weight: 700; }
+.notamUncertainReason { margin: .2rem 0 .4rem; color: #854d0e; font-size: .78rem; }
+.notamHiddenAudit { margin: 1rem 0; border: 1px solid #cbd5e1; border-radius: .35rem; padding: .25rem .55rem; background: #f8fafc; }
+.notamHiddenItem { border-top: 1px solid #e2e8f0; margin: .45rem 0; padding: .45rem 0; }
+.notamHiddenItem h4 { margin: 0; }
+.notamHiddenReasons { color: #7f1d1d; font-size: .8rem; }
+.notamPublicationLinks { display: flex; flex-wrap: wrap; gap: .35rem; margin: .35rem 0 .45rem; }
+.notamPublicationLink { display: inline-block; border: 1px solid #94a3b8; border-radius: .25rem; padding: .18rem .4rem; color: #075985; background: #eff6ff; font-size: .78rem; font-weight: 600; }
+.notamSubNavigation { display: flex; gap: .35rem; margin: .6rem 0 .8rem; }
+.notamSubNavigation button { flex: 1; border: 1px solid #94a3b8; border-radius: .3rem; padding: .3rem .45rem; background: #f8fafc; color: #334155; font-weight: 600; }
+.notamSubNavigation button.selected { background: #e0e7ff; border-color: #6366f1; color: #312e81; }
+.supAipSidebarSummary dl { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
+.supAipSidebarSummary dl div { border: 1px solid #cbd5e1; border-radius: .25rem; padding: .3rem; background: #fff; }
+.supAipSidebarSummary dt { color: #475569; font-size: .75rem; }
+.supAipSidebarSummary dd { margin: 0; color: #111827; font-weight: 700; }
+#supAipView { overflow-y: auto; height: 100%; padding: 1.25rem; box-sizing: border-box; background: #ececec; color: #111827; }
+#supAipView h1 { margin-top: 0; }
+.supAipStaleWarning { border-left: .3rem solid #b45309; background: #fff7ed; padding: .65rem; }
+.supAipEmptyState { color: #334155; font-weight: 600; }
+.supAipCard { margin: .75rem 0; padding: .75rem; border: 1px solid #d8dee8; border-radius: .35rem; background: #fff; }
+.supAipCard h2 { margin: 0 0 .45rem; color: #111827; font-size: 1.05rem; }
+.supAipCard p { margin: .35rem 0; }
+.supAipCard ul { margin: .25rem 0 .65rem 1.2rem; padding: 0; }
+.supAipHiddenNote { color: #854d0e; font-size: .82rem; }

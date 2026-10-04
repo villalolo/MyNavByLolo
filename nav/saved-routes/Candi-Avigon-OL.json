@@ -4,7 +4,7 @@
   "name": "Candi-Avigon OL",
   "map": "marseille-2026.pdf",
   "page": 3,
-  "speedKt": 80.99352051835852,
+  "speedKt": 80,
   "fuelConsumptionLph": 15,
   "windDirectionTrueDeg": 0,
   "windSpeedKt": 10.79913606911447,
@@ -13,8 +13,8 @@
   "reverseRoute": false,
   "includeReturnFuel": false,
   "selectedAircraftId": "OL.json",
-  "speedUnit": "km/h",
-  "distanceUnit": "km",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
   "timerStartWaypointId": "b0e1f828-d490-4b6e-9fc3-6bf5a10faac9",
   "waypoints": [
     {
@@ -22,6 +22,7 @@
       "name": "LFNG",
       "altitude": 5,
       "altitudeReference": "AMSL",
+      "qnh": 1013.25,
       "x": 1194.72128,
       "y": 1140.98176
     },
@@ -30,6 +31,7 @@
       "name": "AS",
       "altitude": 1500,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1319.659742072289,
       "y": 1047.1821098152611
     },
@@ -38,6 +40,7 @@
       "name": "Garon Pistes",
       "altitude": 1500,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1501.1867556703612,
       "y": 946.6891968873896
     },
@@ -46,6 +49,7 @@
       "name": "BC",
       "altitude": 1500,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1695.802303352289,
       "y": 843.6836810949399
     },
@@ -54,6 +58,7 @@
       "name": "SW",
       "altitude": 1500,
       "altitudeReference": "QNH",
+      "qnh": 1013.25,
       "x": 1824.7304286586343,
       "y": 797.4302041445782
     },
@@ -62,6 +67,7 @@
       "name": "LFMV",
       "altitude": 124,
       "altitudeReference": "AMSL",
+      "qnh": 1013.25,
       "x": 1936.26112,
       "y": 761.20064
     }

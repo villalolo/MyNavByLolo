@@ -1,5 +1,5 @@
 export const DEFAULT_SIDEBAR_DOMAIN = "route";
-export const SIDEBAR_DOMAINS = Object.freeze(["route", "aircraft", "meteo", "carte"]);
+export const SIDEBAR_DOMAINS = Object.freeze(["route", "aircraft", "meteo", "notam", "carte", "calculs", "imprimer"]);
 
 export function selectSidebarDomain(domain, buttons, panels) {
     const selected = SIDEBAR_DOMAINS.includes(domain) ? domain : DEFAULT_SIDEBAR_DOMAIN;

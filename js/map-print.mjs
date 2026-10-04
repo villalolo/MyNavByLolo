@@ -73,8 +73,31 @@ export async function renderVisibleMap({ page, plan, operationsFilter, overlayCo
     return canvas;
 }
 
-// Isolated iframe: no print-mode changes to the application or navigation sheet.
-export async function printMapCanvas(canvas, plan, title) {
+export const MAP_PRINT_DOCUMENT_CSS = `
+    .mapPrintDocument { width:273mm; height:185mm; display:flex; flex-direction:column; align-items:center; }
+    .mapPrintDocument h1 { font-size:12pt; margin:0 0 3mm; line-height:1.2; width:100%; overflow-wrap:anywhere; }
+    .mapPrintDocument .map { flex:1; display:flex; align-items:center; justify-content:center; }
+    .mapPrintDocument img { display:block; print-color-adjust:exact; -webkit-print-color-adjust:exact; }`;
+
+// One map-document renderer for standalone printing and composed preview/print.
+export function buildMapPrintDocument(canvas, plan, title, doc = document) {
+    const main = doc.createElement("main"), heading = doc.createElement("h1");
+    main.className = "mapPrintDocument";
+    heading.textContent = title;
+    const slot = doc.createElement("div");
+    slot.className = "map";
+    const image = doc.createElement("img");
+    image.alt = title;
+    image.src = canvas.toDataURL("image/png");
+    image.style.width = `${plan.widthMm}mm`;
+    image.style.height = `${plan.heightMm}mm`;
+    slot.appendChild(image);
+    main.append(heading, slot);
+    return main;
+}
+
+// Retained utility for map integrations; the application entry point is Imprimer.
+export async function printMapCanvas(canvas, plan, title, documentTitle = title) {
     const frame = document.createElement("iframe");
     frame.title = "Impression de la carte";
     frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1100px;height:800px;border:0";
@@ -83,25 +106,13 @@ export async function printMapCanvas(canvas, plan, title) {
     const style = doc.createElement("style");
     style.textContent = `@page { size: A4 landscape; margin: 12mm; }
         html,body { margin:0; background:white; color:black; font-family:Arial,sans-serif; }
-        main { width:273mm; height:185mm; display:flex; flex-direction:column; align-items:center; }
-        h1 { font-size:12pt; margin:0 0 3mm; line-height:1.2; width:100%; overflow-wrap:anywhere; }
-        .map { flex:1; display:flex; align-items:center; justify-content:center; }
-        img { display:block; width:${plan.widthMm}mm; height:${plan.heightMm}mm;
-            print-color-adjust:exact; -webkit-print-color-adjust:exact; }`;
+        ${MAP_PRINT_DOCUMENT_CSS}`;
     doc.head.appendChild(style);
-    doc.title = title;
-    const main = doc.createElement("main"), heading = doc.createElement("h1");
-    heading.textContent = title;
-    const slot = doc.createElement("div");
-    slot.className = "map";
-    const image = doc.createElement("img");
-    image.alt = title;
-    image.src = canvas.toDataURL("image/png");
-    slot.appendChild(image);
-    main.append(heading, slot);
+    doc.title = documentTitle;
+    const main = buildMapPrintDocument(canvas, plan, title, doc);
     doc.body.appendChild(main);
     try {
-        await image.decode();
+        await main.querySelector("img").decode();
         await doc.fonts.ready;
         frame.contentWindow.addEventListener("afterprint", () => frame.remove(), { once: true });
         frame.contentWindow.focus();
@@ -110,7 +121,7 @@ export async function printMapCanvas(canvas, plan, title) {
 }
 
 export function installMapPrinting({ button, viewer, map, overlay, routeName, reverseRoute,
-    getPage, getZoom, waitForRenderIdle, getOperationsFilter, status }) {
+    getPage, getZoom, waitForRenderIdle, getOperationsFilter, status, getPrintTitle }) {
     button.addEventListener("click", async () => {
         if (button.disabled) return;
         button.disabled = true;
@@ -126,7 +137,7 @@ export function installMapPrinting({ button, viewer, map, overlay, routeName, re
             status.textContent = "Préparation de la carte à imprimer…";
             const canvas = await renderVisibleMap({ page, plan, operationsFilter, overlayCopy,
                 mapWidth: map.clientWidth, mapHeight: map.clientHeight });
-            await printMapCanvas(canvas, plan, title);
+            await printMapCanvas(canvas, plan, title, getPrintTitle?.() || title);
             status.textContent = "Carte préparée pour l'impression";
         } catch (error) {
             console.error(error);

@@ -136,6 +136,30 @@ test("METAR variable wind range is decoded without changing navigation wind", ()
     assert.match(decodeMetar("LFMT 031200Z 18010KT 150V220 9999 Q1013"), /variable entre 150° et 220°/);
 });
 
+test("METAR CB and TCU cloud groups retain type, coverage and base", () => {
+    const cases = [["FEW035CB", "Cumulonimbus", "3500 ft"], ["SCT035CB", "Cumulonimbus", "3500 ft"],
+        ["BKN030CB", "Cumulonimbus", "3000 ft"], ["SCT020CB", "Cumulonimbus", "2000 ft"],
+        ["FEW045CB", "Cumulonimbus", "4500 ft"], ["FEW035TCU", "Cumulus congestus", "3500 ft"]];
+    for (const [token, type, base] of cases) {
+        const decoded = decodeMetar(`LFMT 031200Z 18010KT ${token}`);
+        assert.match(decoded, new RegExp(type), token);
+        assert.match(decoded, new RegExp(base.replace(" ", "\\s*")), token);
+        assert.doesNotMatch(decoded, new RegExp(`Groupes non .*${token}`), token);
+    }
+});
+
+test("ordinary and special cloud groups remain decoded", () => {
+    for (const token of ["FEW035", "SCT030", "BKN020", "OVC010", "NSC", "NCD", "SKC", "VV003", "VV///"]) {
+        const decoded = decodeMetar(`LFMT 031200Z 18010KT ${token}`);
+        assert.doesNotMatch(decoded, new RegExp(`Groupes non .*${token}`), token);
+    }
+});
+
+test("malformed cloud groups remain safely undecoded", () => {
+    const decoded = decodeMetar("LFMT 031200Z 18010KT FEW35CB FEW035XYZ");
+    assert.match(decoded, /Groupes non .*FEW35CB.*FEW035XYZ/);
+});
+
 test("METAR retains unsupported groups as undecoded and never guesses", () => {
     const decoded = decodeMetar("LFXX 031200Z 18010KT ABCD");
     assert.match(decoded, /Groupes non décodés : ABCD/);
@@ -146,6 +170,32 @@ test("TAF decoder describes validity and change groups", () => {
     const decoded = decodeTaf("TAF LFMT 031100Z 0312/0412 24012KT 9999 SCT030 TEMPO 0314/0318 4000 SHRA BECMG 0320/0322 18005KT PROB30 TEMPO 0401/0405 3000 BR");
     for (const phrase of ["Station prévue : LFMT", "Validité :", "Conditions prévues", "TEMPO :", "Période : jour 03 14 UTC", "BECMG :", "Probabilité 30 %", "240°", "averses"])
         assert.ok(decoded.includes(phrase), phrase);
+});
+
+test("TAF TX and TN forecast temperature extremes decode with UTC day and time", () => {
+    const decoded = decodeTaf("TAF LFMT 031100Z 0312/0412 TX26/0512Z TN16/0503Z TX27/0412Z TN16/0401Z");
+    assert.match(decoded, /Temp.*maximale.*26/);
+    assert.match(decoded, /Temp.*minimale.*16/);
+    for (const expected of ["26", "05", "12:00 UTC", "16", "03:00 UTC", "27", "04", "01:00 UTC"])
+        assert.match(decoded, new RegExp(expected.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")), expected);
+    for (const token of ["TX26/0512Z", "TN16/0503Z", "TX27/0412Z", "TN16/0401Z"])
+        assert.doesNotMatch(decoded, new RegExp(`Groupes non .*${token}`), token);
+});
+
+test("TAF supports negative temperature extremes and keeps malformed groups undecoded", () => {
+    const decoded = decodeTaf("TAF LFMT 031100Z 0312/0412 TXM05/0512Z TNM16/0503Z TX26/2561Z TN16/0503");
+    assert.match(decoded, /\u22125/);
+    assert.match(decoded, /\u221216/);
+    assert.match(decoded, /Groupes non .*TX26\/2561Z/);
+    assert.match(decoded, /Groupes non .*TN16\/0503/);
+});
+
+test("raw METAR and TAF strings remain unchanged while decoding", () => {
+    const metar = "LFMT 031200Z 18010KT FEW035CB";
+    const taf = "TAF LFMT 031100Z 0312/0412 TX26/0512Z SCT030";
+    decodeMetar(metar); decodeTaf(taf);
+    assert.equal(metar, "LFMT 031200Z 18010KT FEW035CB");
+    assert.equal(taf, "TAF LFMT 031100Z 0312/0412 TX26/0512Z SCT030");
 });
 
 test("TAF preserves unsupported tokens in undecoded group notice", () => {
@@ -160,7 +210,7 @@ test("raw weather rendering uses text nodes and keeps unavailable products expli
 
 test("weather view switching only toggles map and weather visibility and leaves planner state alone", () => {
     const app = fs.readFileSync("js/app.js", "utf8");
-    assert.match(app, /map\.hidden = active;\s*weather\.hidden = !active/);
+    assert.match(app, /map\.hidden = documentActive;\s*weather\.hidden = !active/);
     assert.match(app, /preservedMapScroll = \{ left: viewer\.scrollLeft, top: viewer\.scrollTop \}/);
     assert.match(app, /viewer\.scrollLeft = position\.left;\s*viewer\.scrollTop = position\.top/);
     assert.doesNotMatch(app.slice(app.indexOf("function setWeatherMode"), app.indexOf("function routeWeatherLocations")), /calculateNavigation|renderMap|centerRouteViewport/);

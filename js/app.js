@@ -1,6 +1,8 @@
 import * as pdfjsLib
     from "../node_modules/pdfjs-dist/build/pdf.mjs";
-import { installMapPrinting } from "./map-print.mjs";
+import { visibleMapPrintPlan, printOverlayCopy, renderVisibleMap, buildMapPrintDocument } from "./map-print.mjs";
+import { installPrintComposer, buildAircraftPrintSummary } from "./print-composer.mjs";
+import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle } from "./document-title.mjs";
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
@@ -11,6 +13,7 @@ import { isValidFuelConsumption, formatFuelLiters, updateFuelConsumptionFromTime
     buildNavigationSheetWithUnits, distanceFromNM, speedFromKt, speedToKt,
     baseFactorFromSpeed, speedFromBaseFactor, formatEditableNumber, formatWindIndicator } from "./navigation-sheet.mjs";
 import { applyWindNavigation } from "./wind-navigation.mjs";
+import { buildCalculationWorksheet, renderCalculationWorksheet } from "./calculation-worksheet.mjs";
 import { timerConfiguration, routeTimeMarkers, timerTickGeometry } from "./route-time-markers.mjs";
 import { DEFAULT_SIDEBAR_DOMAIN, selectSidebarDomain } from "./sidebar-domains.mjs";
 import { createTileRenderer } from "./pdf-tile-renderer.mjs";
@@ -23,9 +26,12 @@ import { formatWaypointAltitude, parseWaypointAltitude, updateWaypointAltitude,
     from "./waypoint-altitude.mjs";
 import { calculateFuelPlan, formatFuelPlan, calculateAvailablePassengerWeightKg,
     formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
+import { buildSofiaRouteRequest, notamRouteKey, isNotamRouteStale, retainNotamAfterRefreshFailure } from "./notam.mjs";
+import { createDefaultNotamFilters as createDefaultNotamFiltersImported, createPermissiveNotamFilters as createPermissiveNotamFiltersImported, applyNotamFilters as applyNotamFiltersImported } from "./notam-filter.mjs";
+import { aggregateSiaPublicationReferences as aggregateSiaPublicationReferencesImported } from "./notam-publications.mjs";
 import { loadSiaModel, serializeSiaStatus } from "./sia-loader.mjs";
 import { boundaryGeoJson } from "./sia-geometry.mjs";
-import { createRouteAirspaceCache, recalculateNavLog, navLogRadioAndAirspace, atisMetadataForAerodrome }
+import { createRouteAirspaceCache, recalculateNavLog, navLogRadioAndAirspace, atisMetadataForAerodrome, endpointAerodromeRadio }
     from "./sia-navlog.mjs";
 import { DEFAULT_PDF_FILTERS, createPdfOperationClassifier,
     DEFAULT_PDF_SUBGROUPS, analyzePdfOperatorList,
@@ -211,27 +217,320 @@ let weatherPending = null;
 let weatherLastRouteKey = "";
 let weatherLastOrderKey = "";
 let preservedMapScroll = null;
+let printMapContext = null;
+let printComposer = null;
+let currentCalculationModel = null;
+let notamResult = null;
+let notamResultKey = "";
+let notamResultStale = false;
+let notamBusy = false;
+let notamViewMode = "notam";
+const createLocalNotamFilters = () => typeof createDefaultNotamFiltersImported === "function" ? createDefaultNotamFiltersImported() : {
+    allAltitudes: false, altitudeMin: 0, altitudeMax: 50, allDistances: false, distanceNm: 20, vfr: true, ifr: false,
+    perm: false, obstacles: true, obstacleMinFt: 500,
+    categories: { airspace: true, warnings: true, ats: true, aerodrome: true, obstacles: true, navaids: true, lighting: true, ifrProcedures: false, generalFir: false, transitGround: false }
+};
+const createPermissiveLocalNotamFilters = () => typeof createPermissiveNotamFiltersImported === "function" ? createPermissiveNotamFiltersImported() : {
+    ...createLocalNotamFilters(), allAltitudes: true, altitudeMin: 0, altitudeMax: 999, allDistances: true,
+    vfr: true, ifr: true, perm: true, obstacles: true, obstacleMinFt: 0,
+    categories: { airspace: true, warnings: true, ats: true, aerodrome: true, obstacles: true, navaids: true, lighting: true, ifrProcedures: true, generalFir: true, transitGround: true }
+};
+const applyLocalNotamFilters = (...args) => typeof applyNotamFiltersImported === "function" ? applyNotamFiltersImported(...args) : {
+    visible: [], hidden: [], uncertain: [], counts: { raw: 0, source: 0, visible: 0, hidden: 0, uncertain: 0 }
+};
+const aggregateLocalSiaPublications = (...args) => typeof aggregateSiaPublicationReferencesImported === "function" ? aggregateSiaPublicationReferencesImported(...args) : [];
+let notamFilterState = createLocalNotamFilters();
+let notamFilterResult = null;
+const calculationSources = { speedKt: "Valeur initiale par défaut (90 kt)",
+    windDirectionTrueDeg: "Valeur initiale par défaut (000°T)", windSpeedKt: "Valeur initiale par défaut (0 kt)",
+    magneticDeclinationDeg: "Valeur initiale par défaut (0°)", includeReturnFuel: "Valeur initiale par défaut (désactivé)",
+    fuelConsumptionLph: "Saisie manuelle — aucune valeur par défaut",
+    fuelReserveL: "Non renseignée — aucune valeur par défaut", taxiFuelReserveL: "Non renseignée — aucune valeur par défaut" };
+for (const [id, key] of Object.entries({ aircraftSpeed: "speedKt", baseFactor: "speedKt",
+    fuelConsumption: "fuelConsumptionLph", windDirection: "windDirectionTrueDeg", windSpeed: "windSpeedKt",
+    magneticDeclination: "magneticDeclinationDeg", fuelReserveL: "fuelReserveL", taxiFuelReserveL: "taxiFuelReserveL",
+    includeReturnFuel: "includeReturnFuel" })) {
+    document.getElementById(id).addEventListener(id === "includeReturnFuel" ? "change" : "input", () => {
+        calculationSources[key] = "Valeur saisie / modifiée par l’utilisateur";
+    }, { capture: true });
+}
 let cachedWeatherRoute = null;
+function currentNotamRouteKey() {
+    if (typeof getEffectiveWaypoints !== "function") return "";
+    return notamRouteKey(getEffectiveWaypoints(), typeof reverseRoute !== "undefined" && reverseRoute.checked);
+}
+function markNotamRouteChanged() {
+    if (!notamResult || notamBusy) return;
+    const key = currentNotamRouteKey();
+    if (isNotamRouteStale(notamResultKey, key)) {
+        notamResultStale = true;
+        document.getElementById("notamStatus").textContent = "Trajet modifié — actualisation nécessaire";
+        document.getElementById("notamSidebarStatus").textContent = "Trajet modifié — actualisation nécessaire";
+        if (notamViewMode === "supAip") renderSupAipView();
+    }
+}
+function notamText(value) {
+    return value === null || value === undefined || value === "" ? "—" : String(value);
+}
+function notamFilterContext() {
+    const routePolyline = typeof getEffectiveWaypoints === "function" ? getEffectiveWaypoints()
+        .filter(point => Number.isFinite(point?.latitude) && Number.isFinite(point?.longitude))
+        .map(point => ({ latitude: point.latitude, longitude: point.longitude })) : [];
+    const aerodromes = siaModel?.aerodromes || null;
+    const waypoints = typeof getEffectiveWaypoints === "function" ? getEffectiveWaypoints() : [];
+    const endpointId = waypoint => siaModel ? endpointAerodromeRadio(siaModel, waypoint)?.identifier || waypoint?.name || "" : waypoint?.name || "";
+    return { routePolyline, aerodromes,
+        departure: endpointId(waypoints[0]), destination: endpointId(waypoints.at(-1)) };
+}
+function readNotamFilterControls() {
+    const byId = id => document.getElementById(id);
+    const number = (id, fallback) => { const value = Number(byId(id)?.value); return Number.isFinite(value) ? value : fallback; };
+    const categories = {};
+    document.querySelectorAll(".notamCategoryFilter").forEach(control => { categories[control.dataset.notamCategory] = control.checked; });
+    return { allAltitudes: Boolean(byId("notamAllAltitudes")?.checked), altitudeMin: number("notamAltitudeMin", 0), altitudeMax: number("notamAltitudeMax", 50),
+        allDistances: Boolean(byId("notamAllDistances")?.checked), distanceNm: number("notamDistanceNm", 20),
+        vfr: Boolean(byId("notamVfr")?.checked), ifr: Boolean(byId("notamIfr")?.checked), perm: Boolean(byId("notamPerm")?.checked),
+        obstacles: Boolean(byId("notamObstacles")?.checked), obstacleMinFt: number("notamObstacleMinFt", 500), categories };
+}
+function writeNotamFilterControls(filters) {
+    const set = (id, value) => { const node = document.getElementById(id); if (node) node.checked = Boolean(value); };
+    const setValue = (id, value) => { const node = document.getElementById(id); if (node) node.value = String(value); };
+    setValue("notamAltitudeMin", filters.altitudeMin); setValue("notamAltitudeMax", filters.altitudeMax); set("notamAllAltitudes", filters.allAltitudes);
+    setValue("notamDistanceNm", filters.distanceNm); set("notamAllDistances", filters.allDistances); set("notamVfr", filters.vfr); set("notamIfr", filters.ifr);
+    set("notamPerm", filters.perm); set("notamObstacles", filters.obstacles); setValue("notamObstacleMinFt", filters.obstacleMinFt);
+    document.querySelectorAll(".notamCategoryFilter").forEach(control => { control.checked = Boolean(filters.categories[control.dataset.notamCategory]); });
+}
+function updateNotamFilterCounters(counts) {
+    const values = { notamTotalCount: counts.source, notamVisibleCount: counts.visible, notamHiddenCount: counts.hidden, notamUncertainCount: counts.uncertain };
+    for (const [id, value] of Object.entries(values)) { const node = document.getElementById(id); if (node) node.textContent = String(value); }
+}
+function appendNotamArticle(parent, evaluation, hidden = false) {
+    const item = evaluation.item, article = document.createElement("article"); article.className = hidden ? "notamHiddenItem" : "notamItem";
+    const heading = document.createElement("h4"); heading.textContent = item.officialId || "NOTAM sans identifiant";
+    if (!hidden && evaluation.status === "uncertain") {
+        const badge = document.createElement("span"); badge.className = "notamUncertainBadge"; badge.textContent = "Conservé par prudence"; heading.append(" ", badge);
+        const reason = document.createElement("p"); reason.className = "notamUncertainReason"; reason.textContent = evaluation.reasons.join(" · "); article.append(heading, reason);
+    } else article.append(heading);
+    if (hidden) { const reasons = document.createElement("p"); reasons.className = "notamHiddenReasons"; reasons.textContent = evaluation.reasons.join(" · "); article.append(reasons); }
+    if (evaluation.publicationReferences?.length) {
+        const links = document.createElement("div"); links.className = "notamPublicationLinks";
+        for (const reference of evaluation.publicationReferences) {
+            const link = document.createElement("a"); link.className = "notamPublicationLink";
+            link.href = reference.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+            link.textContent = `Rechercher le ${reference.label} sur le SIA`;
+            link.title = "Recherche Google limitée au domaine officiel SIA";
+            links.append(link);
+        }
+        article.append(links);
+    }
+    const pre = document.createElement("pre"); pre.textContent = item.rawText; article.append(pre); parent.append(article);
+}
+function supAipSourceStatus(status) {
+    if (status === "hidden") return "NOTAM masqué par les filtres";
+    if (status === "uncertain") return "NOTAM conservé par prudence";
+    return "NOTAM visible";
+}
+function updateSupAipSidebarSummary(publications) {
+    const publicationCount = document.getElementById("supAipPublicationCount");
+    const sourceCount = document.getElementById("supAipSourceCount");
+    if (publicationCount) publicationCount.textContent = String(publications.length);
+    if (sourceCount) sourceCount.textContent = String(new Set(publications.flatMap(publication => publication.sources.map(source => source.id))).size);
+}
+function renderSupAipView() {
+    const content = document.getElementById("supAipContent");
+    if (!content) return;
+    content.replaceChildren();
+    const title = document.createElement("h1"); title.textContent = "Publications SUP AIP"; content.append(title);
+    if (notamResultStale) {
+        const stale = document.createElement("p"); stale.className = "supAipStaleWarning";
+        stale.textContent = "Trajet modifié — actualisation NOTAM nécessaire."; content.append(stale);
+    }
+    if (!notamResult) {
+        const empty = document.createElement("p"); empty.className = "supAipEmptyState";
+        empty.textContent = "Aucun briefing NOTAM chargé."; content.append(empty);
+        const hint = document.createElement("p"); hint.textContent = "Actualisez les NOTAM pour rechercher les publications SUP AIP référencées."; content.append(hint);
+        updateSupAipSidebarSummary([]); return;
+    }
+    const publications = aggregateLocalSiaPublications(notamResult, { evaluations: notamFilterResult?.evaluations || [] });
+    updateSupAipSidebarSummary(publications);
+    const summary = document.createElement("p"); summary.textContent = `${publications.length} publication${publications.length === 1 ? "" : "s"} référencée${publications.length === 1 ? "" : "s"} par le briefing courant`;
+    content.append(summary);
+    if (!publications.length) {
+        const empty = document.createElement("p"); empty.className = "supAipEmptyState";
+        empty.textContent = "Aucun SUP AIP référencé dans les NOTAM du briefing courant."; content.append(empty); return;
+    }
+    for (const publication of publications) {
+        const card = document.createElement("article"); card.className = "supAipCard";
+        const heading = document.createElement("h2"); heading.textContent = publication.displayReference || publication.label; card.append(heading);
+        const sourceLabel = document.createElement("p"); sourceLabel.textContent = "Référencé par :"; card.append(sourceLabel);
+        const sourceList = document.createElement("ul");
+        for (const source of publication.sources) {
+            const sourceItem = document.createElement("li"); sourceItem.textContent = `${source.id} — ${supAipSourceStatus(source.status)}`;
+            if (source.category) sourceItem.title = source.category;
+            sourceList.append(sourceItem);
+        }
+        card.append(sourceList);
+        const allHidden = publication.sources.length > 0 && publication.sources.every(source => source.status === "hidden");
+        if (allHidden) { const note = document.createElement("p"); note.className = "supAipHiddenNote"; note.textContent = "Référencé uniquement par des NOTAM actuellement masqués"; card.append(note); }
+        const link = document.createElement("a"); link.className = "notamPublicationLink"; link.href = publication.url;
+        link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Rechercher sur le SIA";
+        card.append(link); content.append(card);
+    }
+}
+function setNotamSubtab(mode) {
+    notamViewMode = mode === "supAip" ? "supAip" : "notam";
+    const notamButton = document.getElementById("notamSubtab");
+    const supAipButton = document.getElementById("supAipSubtab");
+    notamButton?.classList?.toggle("selected", notamViewMode === "notam");
+    supAipButton?.classList?.toggle("selected", notamViewMode === "supAip");
+    notamButton?.setAttribute?.("aria-selected", String(notamViewMode === "notam"));
+    supAipButton?.setAttribute?.("aria-selected", String(notamViewMode === "supAip"));
+    const filters = document.getElementById("notamFilterPanel");
+    const summary = document.getElementById("supAipSidebarSummary");
+    if (filters) filters.hidden = notamViewMode !== "notam";
+    if (summary) summary.hidden = notamViewMode !== "supAip";
+    const notamView = document.getElementById("notamView");
+    const supAipView = document.getElementById("supAipView");
+    const domainActive = selectedSidebarDomain === "notam";
+    if (notamView) notamView.hidden = !(domainActive && notamViewMode === "notam");
+    if (supAipView) supAipView.hidden = !(domainActive && notamViewMode === "supAip");
+    if (notamViewMode === "supAip") renderSupAipView();
+}
+function renderNotamResult(result) {
+    const content = document.getElementById("notamContent");
+    content.replaceChildren();
+    notamFilterResult = applyLocalNotamFilters(result, notamFilterState, notamFilterContext());
+    updateNotamFilterCounters(notamFilterResult.counts);
+    if (notamViewMode === "supAip") renderSupAipView();
+    const summary = document.createElement("dl");
+    summary.className = "notamSummary";
+    const fields = [
+        ["Source", result.source], ["Mode", "brut SOFIA — filtrage local LoloNavLog"],
+        ["Récupéré", result.fetchedAt], ["Départ", result.sofiaSummary.departure],
+        ["Destination", result.sofiaSummary.destination], ["Départ UTC", result.request.requestedDepartureUtc],
+        ["Points tournants", result.sofiaSummary.turningPoints || result.request.turningPoints.join(", ") || "Aucun"],
+        ["Plancher", "FL" + String(result.sofiaSummary.lowerFL || result.request.lowerFL).padStart(3, "0")],
+        ["Plafond", "FL" + String(result.sofiaSummary.upperFL || result.request.upperFL).padStart(3, "0")],
+        ["Rayon", notamText(result.sofiaSummary.radiusNm || result.request.radiusNm) + " NM"],
+        ["Demi-couloir", notamText(result.sofiaSummary.halfCorridorNm || result.request.halfCorridorNm) + " NM"],
+        ["Règles", result.sofiaSummary.rules], ["SOFIA", String(result.reportedCount ?? "inconnu") + " NOTAM"],
+        ["LoloNavLog", result.parsedCount + " NOTAM analysés"], ["Affichés", notamFilterResult.counts.visible],
+        ["Masqués", notamFilterResult.counts.hidden], ["Prudence", notamFilterResult.counts.uncertain]
+    ];
+    for (const [label, value] of fields) {
+        const row = document.createElement("div"), term = document.createElement("dt"), detail = document.createElement("dd");
+        term.textContent = label; detail.textContent = notamText(value); row.append(term, detail); summary.append(row);
+    }
+    content.append(summary);
+    if (result.warnings.length) {
+        const warning = document.createElement("p"); warning.className = "notamWarning";
+        warning.textContent = result.warnings.join(" "); content.append(warning);
+    }
+    const visibleBySection = new Map();
+    for (const evaluation of notamFilterResult.visible) {
+        if (!visibleBySection.has(evaluation.section)) visibleBySection.set(evaluation.section, new Map());
+        const categories = visibleBySection.get(evaluation.section);
+        if (!categories.has(evaluation.category)) categories.set(evaluation.category, []);
+        categories.get(evaluation.category).push(evaluation);
+    }
+    for (const [section, categoryMap] of visibleBySection) {
+        const sectionDetails = document.createElement("details"); sectionDetails.open = true;
+        const sectionTitle = document.createElement("summary");
+        sectionTitle.textContent = section.heading + (section.airport ? " — " + section.airport : "");
+        sectionDetails.append(sectionTitle);
+        for (const [category, evaluations] of categoryMap) {
+            const categoryDetails = document.createElement("details"); categoryDetails.className = "notamCategory";
+            const categoryTitle = document.createElement("summary");
+            categoryTitle.textContent = category.heading + " (" + evaluations.length + ")";
+            categoryDetails.append(categoryTitle);
+            for (const evaluation of evaluations) appendNotamArticle(categoryDetails, evaluation);
+            sectionDetails.append(categoryDetails);
+        }
+        content.append(sectionDetails);
+    }
+}
+function updateNotamFilterView() {
+    notamFilterState = readNotamFilterControls();
+    if (notamResult) renderNotamResult(notamResult);
+}
+function setNotamFilterProfile(factory) {
+    notamFilterState = factory();
+    writeNotamFilterControls(notamFilterState);
+    updateNotamFilterView();
+}
+async function loadNotam(force = false) {
+    if (notamBusy || (!force && notamResult && !notamResultStale)) return;
+    const statusNode = document.getElementById("notamStatus");
+    const sidebarStatus = document.getElementById("notamSidebarStatus");
+    notamBusy = true; statusNode.className = ""; statusNode.textContent = "Connexion à SOFIA… Préparation du trajet…"; sidebarStatus.textContent = statusNode.textContent;
+    try {
+        const route = getEffectiveWaypoints();
+        const request = buildSofiaRouteRequest(route, {
+            resolveEndpoint: waypoint => {
+                const exact = siaModel ? endpointAerodromeRadio(siaModel, waypoint) : null;
+                return exact?.identifier || waypoint?.name || "";
+            }
+        });
+        statusNode.textContent = "Recherche des NOTAM…"; sidebarStatus.textContent = "Recherche des NOTAM…";
+        const response = await fetch("/api/notam/sofia", { method: "POST", cache: "no-store",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Acquisition SOFIA impossible");
+        statusNode.textContent = "Lecture du PIB…"; sidebarStatus.textContent = statusNode.textContent;
+        notamResult = payload; notamResultKey = currentNotamRouteKey(); notamResultStale = false;
+        renderNotamResult(payload);
+        statusNode.textContent = payload.complete ? "Terminé" : "Terminé — avertissement de complétude";
+        sidebarStatus.textContent = statusNode.textContent;
+    } catch (error) {
+        statusNode.className = "error"; statusNode.textContent = "Erreur : " + error.message;
+        sidebarStatus.className = "error"; sidebarStatus.textContent = statusNode.textContent;
+        if (notamResult) {
+            notamResultStale = retainNotamAfterRefreshFailure(notamResult).stale;
+            statusNode.textContent += " — ancienne donnée conservée";
+        }
+        throw error;
+    } finally { notamBusy = false; }
+}
 function weatherOrderKey(locations) {
     return locations.map(a => `${a.identifier}:${a.isDeparture ? "S" : a.isDestination ? "D" : a.routeEndpoint ? "E" : "R"}`).join(",");
 }
 function setWeatherMode(active) {
     const map = document.getElementById("mapContainer"), weather = document.getElementById("weatherView");
     const refresh = document.getElementById("weatherRefresh");
-    if (active && !map.hidden) preservedMapScroll = { left: viewer.scrollLeft, top: viewer.scrollTop };
-    map.hidden = active;
+    const calculations = document.getElementById("calculationsView");
+    const notam = document.getElementById("notamView");
+    const notamRefresh = document.getElementById("notamRefresh");
+    const worksheetActive = selectedSidebarDomain === "calculs";
+    const printActive = selectedSidebarDomain === "imprimer";
+    const notamActive = selectedSidebarDomain === "notam";
+    const documentActive = active || notamActive || worksheetActive || printActive;
+    if (documentActive && !map.hidden && typeof visibleMapPrintPlan === "function") {
+        printMapContext = { plan: visibleMapPrintPlan(viewer, map, zoom) };
+    }
+    if (documentActive && !map.hidden && !preservedMapScroll) preservedMapScroll = { left: viewer.scrollLeft, top: viewer.scrollTop };
+    map.hidden = documentActive;
     weather.hidden = !active;
+    calculations.hidden = !worksheetActive;
+    if (notam) notam.hidden = !(notamActive && notamViewMode === "notam");
+    const supAip = document.getElementById("supAipView");
+    if (supAip) supAip.hidden = !(notamActive && notamViewMode === "supAip");
+    document.getElementById("printComposerView").hidden = !printActive;
     refresh.hidden = !active;
-    if (!active && preservedMapScroll) {
+    if (notamRefresh) notamRefresh.hidden = !notamActive;
+    if (!documentActive && preservedMapScroll) {
         const position = preservedMapScroll;
         requestAnimationFrame(() => {
+            if (map.hidden) return;
             viewer.scrollLeft = position.left;
             viewer.scrollTop = position.top;
+            preservedMapScroll = null;
             scheduleVisibleRegionRender();
         });
     }
-    if (active) document.getElementById("mapContextMenu").hidden = true;
+    if (documentActive) document.getElementById("mapContextMenu").hidden = true;
+    if (worksheetActive && currentCalculationModel) renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
     if (active) loadRouteWeather(false).catch(() => {});
+    if (notamActive && notamViewMode === "notam" && (!notamResult || notamResultStale) && typeof loadNotam === "function") loadNotam(false).catch(() => {});
 }
 function routeWeatherLocations() {
     if (!siaModel) return [];
@@ -259,11 +558,11 @@ function weatherUtc(value) {
     const date = Number.isFinite(numeric) && String(value).trim() !== "" ? new Date(Math.abs(numeric) < 1e12 ? numeric * 1000 : numeric) : new Date(value);
     return Number.isNaN(date.getTime()) ? "" : `${date.toISOString().replace("T", " ").slice(0,16)} UTC`;
 }
-function renderRouteWeather(locations = routeWeatherLocations()) {
-    const status = document.getElementById("weatherStatus"), cards = document.getElementById("weatherCards");
+function renderRouteWeather(locations = routeWeatherLocations(), target = null) {
+    const status = target?.status || document.getElementById("weatherStatus"), cards = target?.cards || document.getElementById("weatherCards");
     status.textContent = weatherLoading ? "Chargement des données météo…" : weatherSnapshot?.error ? `Impossible d’actualiser les données météo : ${weatherSnapshot.error}` : "";
     cards.replaceChildren();
-    weatherLastOrderKey = weatherOrderKey(locations);
+    if (!target) weatherLastOrderKey = weatherOrderKey(locations);
     if (!locations.length) { if (!weatherLoading) status.textContent = "Aucun aérodrome SIA proche de la route ou coordonnées indisponibles."; return; }
     if (!weatherSnapshot) return;
     const byId = new Map((weatherSnapshot.stations || []).map(row => [row.id, row]));
@@ -298,7 +597,7 @@ function renderRouteWeather(locations = routeWeatherLocations()) {
         }
         cards.append(article);
     }
-    if (weatherSnapshot.fetchedAt) { const stamp = document.createElement("p"); stamp.textContent = `Dernière actualisation MyNavAI : ${weatherUtc(weatherSnapshot.fetchedAt)}`; status.append(stamp); }
+    if (weatherSnapshot.fetchedAt) { const stamp = document.createElement("p"); stamp.textContent = `Dernière actualisation LoloNavLog : ${weatherUtc(weatherSnapshot.fetchedAt)}`; status.append(stamp); }
 }
 function loadRouteWeather(force) {
     if (weatherPending) return force ? weatherPending.then(() => loadRouteWeather(true)) : weatherPending;
@@ -328,15 +627,29 @@ async function performRouteWeatherLoad(force) {
         const currentLocations = routeWeatherLocations();
         const currentKey = currentLocations.map(a => a.identifier).sort().join(",");
         renderRouteWeather(currentLocations);
+        if (typeof printComposer !== "undefined" && printComposer) printComposer.invalidate();
         if (selectedSidebarDomain === "meteo" && currentKey && currentKey !== weatherLastRouteKey)
             await performRouteWeatherLoad(false);
     }
 }
 document.getElementById("weatherRefresh").addEventListener("click", () => loadRouteWeather(true));
+document.getElementById("notamRefresh")?.addEventListener("click", () => loadNotam(true).catch(() => {}));
+for (const control of document.querySelectorAll("#notamFilterPanel input, #notamFilterPanel select")) {
+    control.addEventListener("input", updateNotamFilterView);
+    control.addEventListener("change", updateNotamFilterView);
+}
+document.getElementById("notamResetFilters")?.addEventListener("click", () => setNotamFilterProfile(createLocalNotamFilters));
+document.getElementById("notamClearAllFilters")?.addEventListener("click", () => setNotamFilterProfile(createPermissiveLocalNotamFilters));
+writeNotamFilterControls(notamFilterState);
+document.getElementById("notamSubtab")?.addEventListener("click", () => setNotamSubtab("notam"));
+document.getElementById("supAipSubtab")?.addEventListener("click", () => setNotamSubtab("supAip"));
+setNotamSubtab("notam");
 for (const [domain, button] of Object.entries(domainButtons)) {
     button.addEventListener("click", () => {
         selectedSidebarDomain = selectSidebarDomain(domain, domainButtons, domainPanels);
+        if (domain === "calculs") calculateNavigation();
         setWeatherMode(domain === "meteo");
+        if (domain === "imprimer" && printComposer) printComposer.enter();
     });
 }
 
@@ -673,7 +986,7 @@ function initializePdfRendering() {
 }
 
 function updatePdfTiles() {
-    if (!pdfPage || !pdfOperatorAnalysis) return;
+    if (!pdfPage || !pdfOperatorAnalysis || mapContainer.hidden) return;
     const viewport = pdfPage.getViewport({ scale: zoom });
     getTileRenderer().update({ documentId: PDF_URL, page: MAP_PAGE, zoom,
         width: Math.floor(viewport.width), height: Math.floor(viewport.height),
@@ -1450,6 +1763,7 @@ function renderWindIndicator(indicator, arrow, rotation, text, display) {
 
 function calculateNavigation() {
 
+    if (typeof markNotamRouteChanged === "function") markNotamRouteChanged();
     updateWindIndicator();
 
     const routeWaypoints = effectiveRouteOrder(waypoints, reverseRoute.checked);
@@ -1665,6 +1979,26 @@ function calculateNavigation() {
         if (weatherKey !== weatherLastRouteKey) loadRouteWeather(false).catch(() => {});
         else if (weatherOrderKey(weatherLocations) !== weatherLastOrderKey) renderRouteWeather(weatherLocations);
     }
+    if (typeof buildCalculationWorksheet === "function") {
+        currentCalculationModel = buildCalculationWorksheet({ name: document.getElementById("routeName").value,
+            aircraftLabel: document.getElementById("aircraftName").value,
+            speedKt: speed, fuelConsumptionLph: consumptionLph, windDirectionTrueDeg: windDirectionDeg,
+            windSpeedKt: canonicalWindSpeedKt, magneticDeclinationDeg: declinationDeg,
+            nmPerPdfUnit, waypoints: routeWaypoints, distanceUnit: distanceUnit.value, speedUnit: speedUnit.value,
+            totalDistance: totalDistanceElement.textContent, totalTime: totalTimeElement.textContent,
+            totalFuel: totalFuelElement.textContent, sources: { ...calculationSources },
+            fuelPlanText: fuelPlan ? formatFuelPlan(fuelPlan) : "",
+            massContext: { maxTakeoffWeightKg: optionalNumber(document.getElementById("maxTakeoffWeightKg")),
+                emptyWeightKg: optionalNumber(document.getElementById("emptyWeightKg")), availableWeightKg,
+                availableWeightText: availableWeightKg === null ? "" : formatAvailablePassengerWeightKg(availableWeightKg) },
+            fuelContext: { outboundTimeHours, returnTimeHours, fuelConsumptionLph: consumptionLph,
+                fuelReserveL: optionalNumber(document.getElementById("fuelReserveL")),
+                taxiFuelReserveL: optionalNumber(document.getElementById("taxiFuelReserveL")),
+                includeReturnFuel: includeReturn, plan: fuelPlan }
+        }, formatFlightTime);
+        if (selectedSidebarDomain === "calculs") renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
+    }
+    if (typeof printComposer !== "undefined" && printComposer) printComposer.invalidate();
 }
 
 
@@ -2463,7 +2797,7 @@ async function routeRequest(url, options = {}) {
     );
     const mediaType = contentType.split(";")[0].trim().toLowerCase();
     if (mediaType !== "application/json" && !/^application\/[\w.+-]+\+json$/.test(mediaType)) {
-        throw responseError("Réponse non JSON. Vérifie l'adresse et relance Start-MyNavAI.bat après avoir fermé l'ancien serveur");
+        throw responseError("Réponse non JSON. Vérifie l’adresse et relance le serveur LoloNavLog après avoir fermé l’ancien serveur");
     }
     let data;
     try {
@@ -2593,6 +2927,14 @@ loadRouteButton.addEventListener("click", () => routeAction(async () => {
     windDirection.value = route.windDirectionTrueDeg ?? 0;
     canonicalWindSpeedKt = route.windSpeedKt ?? 0;
     magneticDeclination.value = route.magneticDeclinationDeg ?? 0;
+    if (typeof calculationSources !== "undefined") {
+        for (const key of ["windDirectionTrueDeg", "windSpeedKt", "magneticDeclinationDeg", "includeReturnFuel"])
+            calculationSources[key] = route[key] === undefined ? "Valeur par défaut pour route ancienne (0 / désactivé)" : "Valeur du fichier route";
+        if (!selectedAircraftFilename) {
+            calculationSources.speedKt = "Valeur du fichier route";
+            calculationSources.fuelConsumptionLph = route.fuelConsumptionLph === undefined ? "Non renseignée — aucun défaut" : "Valeur du fichier route";
+        }
+    }
     syncSpeedControls();
     routeName.value = route.name;
     calculateNavigation();
@@ -2703,6 +3045,10 @@ function clearAircraftSelection() {
     taxiFuelReserveL.value = "";
     maxTakeoffWeightKg.value = "";
     aircraftStorageStatus.textContent = "Réglages de navigation indépendants d'un avion enregistré.";
+    if (typeof calculationSources !== "undefined") {
+        for (const key of ["speedKt", "fuelConsumptionLph"]) calculationSources[key] = "Réglage manuel conservé";
+        for (const key of ["fuelReserveL", "taxiFuelReserveL"]) calculationSources[key] = "Non renseignée — aucun défaut";
+    }
 }
 
 async function refreshAircraftList() {
@@ -2763,6 +3109,10 @@ function applyAircraftProfile(filename, profile) {
     taxiFuelReserveL.value = profile.taxiFuelReserveL ?? "";
     maxTakeoffWeightKg.value = profile.maxTakeoffWeightKg ?? "";
     aircraftStorageStatus.textContent = "Avion chargé.";
+    if (typeof calculationSources !== "undefined") {
+        for (const key of ["speedKt", "fuelConsumptionLph", "fuelReserveL", "taxiFuelReserveL"])
+            calculationSources[key] = profile[key] === undefined ? "Absente du profil — aucun défaut" : `Profil avion : ${profile.name}`;
+    }
 }
 
 document.getElementById("newAircraft").addEventListener("click", () => aircraftAction(async () => {
@@ -2926,64 +3276,35 @@ function prepareNavigationSheet() {
     }
 }
 
-const navLogPreview = document.getElementById("navLogPreview");
-let navLogPreviewActive = false;
-
-function showNavLogPreview() {
-    navLogPreviewActive = true;
-    document.body.classList.add("navLogPreviewActive");
-    navLogPreview.hidden = false;
-    fitNavLogPreviewPage();
-    document.getElementById("navLogPreviewBack").focus();
-}
-
-function fitNavLogPreviewPage() {
-    if (!navLogPreviewActive) return;
-    const availableWidth = navLogPreview.clientWidth - 48;
-    const pageWidth = 273 * 96 / 25.4;
-    const pageHeight = 186 * 96 / 25.4;
-    const scale = Math.max(0.25, availableWidth / pageWidth);
-    navLogPreview.querySelectorAll(".navLogPreviewPage").forEach(page => {
-        page.style.transform = `scale(${scale})`;
-        page.style.marginBottom = `${pageHeight * (scale - 1)}px`;
+function navigationDocumentTitle() {
+    if (typeof buildNavigationDocumentTitle !== "function") return "LoloNavLog";
+    return buildNavigationDocumentTitle({
+        waypoints: getEffectiveWaypoints(),
+        registration: aircraftRegistration.value,
+        aircraftName: aircraftName.value,
+        resolveAerodrome: waypoint => siaModel ? endpointAerodromeRadio(siaModel, waypoint) : null
     });
 }
 
-function hideNavLogPreview() {
-    navLogPreviewActive = false;
-    document.body.classList.remove("navLogPreviewActive");
-    navLogPreview.hidden = true;
-    document.getElementById("printNavigation").focus();
-}
-
-document.getElementById("navLogPreviewBack").addEventListener("click", hideNavLogPreview);
-document.getElementById("navLogPreviewPrint").addEventListener("click", () => window.print());
-window.addEventListener("resize", fitNavLogPreviewPage);
-if (typeof document.addEventListener === "function") {
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape" && navLogPreviewActive) hideNavLogPreview();
-    });
-}
-
-document.getElementById("printNavigation").addEventListener("click", () => {
-    if (!waypoints.length) {
-        status.textContent = "Aucun waypoint à imprimer";
-        return;
-    }
-    Promise.resolve(typeof ensureSiaLoaded === "function" ? ensureSiaLoaded() : null).then(async () => {
-        if (typeof loadRouteWeather === "function") {
-            await loadRouteWeather(false);
-            const key = routeWeatherLocations().map(a => a.identifier).sort().join(",");
-            if (key && key !== weatherLastRouteKey) await loadRouteWeather(false);
-        }
-        prepareNavigationSheet();
-        showNavLogPreview();
-    }).catch(error => {
-        status.textContent = `Données SIA indisponibles : ${error.message}`;
-    });
+let restorePrintDocumentTitle = null;
+window.addEventListener("beforeprint", () => {
+    prepareNavigationSheet();
+    restorePrintDocumentTitle?.();
+    restorePrintDocumentTitle = typeof setTemporaryPrintTitle === "function"
+        ? setTemporaryPrintTitle(document, navigationDocumentTitle()) : null;
+    if (typeof printComposer !== "undefined" && printComposer && selectedSidebarDomain === "imprimer")
+        printComposer.activateNativePrint();
 });
+window.addEventListener("afterprint", () => {
+    if (typeof printComposer !== "undefined" && printComposer) printComposer.deactivateNativePrint();
+    restorePrintDocumentTitle?.();
+    restorePrintDocumentTitle = null;
+    document.title = typeof APPLICATION_TITLE === "string" ? APPLICATION_TITLE : "LoloNavLog";
+});
+document.getElementById("openPrintComposer").addEventListener("click", () => domainButtons.imprimer.click());
 
-window.addEventListener("beforeprint", prepareNavigationSheet);
+document.getElementById("routeName").addEventListener("input", calculateNavigation);
+document.getElementById("aircraftName").addEventListener("input", calculateNavigation);
 
 syncSpeedControls();
 
@@ -3034,14 +3355,6 @@ installMapInteraction({ surface: mapContainer, viewer,
     enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
     toPdf: event => mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
     zoomWheel: zoomMapWheel, createWaypoint: createWaypointAt });
-
-installMapPrinting({ button: document.getElementById("printMap"), viewer, map: mapContainer,
-    overlay, routeName, reverseRoute, getPage: () => pdfPage, getZoom: () => zoom,
-    waitForRenderIdle, getOperationsFilter: () => {
-        // Never silently omit enabled filtering while initial analysis is pending.
-        getPdfOperatorAnalysis();
-        return getCurrentPdfOperationsFilter();
-    }, status });
 
 // Named filter profiles persist only logical user choices. Renderer/tile state stays transient.
 const pdfFilterProfileName = document.getElementById("pdfFilterProfileName");
@@ -3130,6 +3443,96 @@ document.getElementById("loadPdfFilterProfile").addEventListener("click", profil
 document.getElementById("updatePdfFilterProfile").addEventListener("click", profileAction(updatePdfFilterProfile));
 document.getElementById("deletePdfFilterProfile").addEventListener("click", profileAction(deletePdfFilterProfile));
 refreshPdfFilterProfiles().catch(error => setPdfFilterProfileStatus(error.message, true));
+
+// Printing composes the existing document DOMs; it does not own any planner data.
+function printContextKey() {
+    return JSON.stringify({ route: waypoints.map(wp => [wp.id, wp.name, wp.x, wp.y, wp.altitude, wp.altitudeReference, wp.qnh]),
+        routeName: routeName.value, reverse: reverseRoute.checked, timer: routeTimer,
+        aircraft: [selectedAircraftFilename, aircraftName.value, aircraftRegistration.value, canonicalSpeedKt,
+            fuelConsumption.value, emptyWeightKg.value, fuelReserveL.value, taxiFuelReserveL.value, maxTakeoffWeightKg.value],
+        units: [distanceUnit.value, speedUnit.value], wind: [windDirection.value, canonicalWindSpeedKt, magneticDeclination.value],
+        returnFuel: includeReturnFuel.checked, calibration: calibrationDocument,
+        weather: weatherSnapshot, sources: calculationSources, map: printMapContext?.plan,
+        activeFilter: pdfFilterStateSnapshot() });
+}
+
+async function buildComposedMap(item) {
+    await waitForRenderIdle();
+    if (!pdfPage || !printMapContext) throw new Error("Carte indisponible. Ouvrez la carte avant de préparer son impression.");
+    getPdfOperatorAnalysis();
+    const plan = { ...printMapContext.plan, transform: [...printMapContext.plan.transform] };
+    let operationsFilter = getCurrentPdfOperationsFilter();
+    if (item.profile) {
+        const response = await fetch(`/api/pdf-filter-profiles/${encodeURIComponent(item.profile.filename)}`);
+        if (response.status === 404) {
+            const error = new Error("Le profil de filtre a été supprimé."); error.missingProfile = true; throw error;
+        }
+        const profile = await response.json();
+        if (!response.ok) throw new Error(profile.error || "Profil de filtre indisponible.");
+        // Build a private logical state. Do not apply it to controls, tiles or saved JSON.
+        const printState = createDetailedPdfFilterState(pdfOperatorAnalysis);
+        for (const kind of Object.keys(printState))
+            for (const [key, enabled] of Object.entries(profile.filterState[kind] || {}))
+                if (Object.hasOwn(printState[kind], key)) printState[kind][key] = enabled;
+        operationsFilter = createDetailedPdfOperationsFilter(pdfOperatorAnalysis, printState);
+    }
+    const viewport = pdfPage.getViewport({ scale: plan.zoom });
+    const canvas = await renderVisibleMap({ page: pdfPage, plan, operationsFilter,
+        overlayCopy: printOverlayCopy(overlay, plan), mapWidth: Math.floor(viewport.width), mapHeight: Math.floor(viewport.height) });
+    const title = `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
+        (reverseRoute.checked ? " — ROUTE RETOUR" : "") + (item.profile ? ` — Filtre « ${item.profile.name} »` : "");
+    const node = buildMapPrintDocument(canvas, plan, title);
+    canvas.width = canvas.height = 0;
+    return node;
+}
+
+printComposer = installPrintComposer({ getKey: printContextKey, getPrintTitle: navigationDocumentTitle,
+    listProfiles: () => pdfFilterProfileRequest("/api/pdf-filter-profiles"), builders: {
+        async navlog() {
+            if (!waypoints.length) throw new Error("Aucun waypoint. Préparez une route ou retirez le NavLog.");
+            await ensureSiaLoaded();
+            if (weatherPending) await weatherPending;
+            prepareNavigationSheet();
+            return document.getElementById("navigationPrintSheet").cloneNode(true);
+        },
+        weather() {
+            const node = document.createElement("section"); node.className = "printWeather";
+            const heading = document.createElement("h1"); heading.textContent = "MÉTÉO METAR / TAF"; node.appendChild(heading);
+            const weatherStatus = document.createElement("div"), cards = document.createElement("div");
+            node.append(weatherStatus, cards);
+            renderRouteWeather(routeWeatherLocations(), { status: weatherStatus, cards });
+            if (!cards.querySelector("pre")) throw new Error("Aucune donnée METAR / TAF disponible pour la route. Actualisez la météo ou retirez ce document.");
+            return node;
+        },
+        aircraft() {
+            const optional = (input, unit) => String(input.value).trim() === "" ? "Non renseigné" : `${input.value} ${unit}`;
+            return buildAircraftPrintSummary(document, selectedAircraftFilename ? {
+                "Nom / type": aircraftName.value, "Immatriculation": aircraftRegistration.value,
+                "Vitesse vraie (TAS)": `${formatEditableNumber(speedFromKt(canonicalSpeedKt, speedUnit.value))} ${speedUnit.value}`,
+                "Consommation horaire": optional(fuelConsumption, "L/h"), "Poids à vide": optional(emptyWeightKg, "kg"),
+                "Réserve carburant": optional(fuelReserveL, "L"), "Réserve roulage": optional(taxiFuelReserveL, "L"),
+                "Poids maximum au décollage": optional(maxTakeoffWeightKg, "kg")
+            } : null);
+        },
+        map: buildComposedMap, profile: buildComposedMap,
+        calculations() {
+            calculateNavigation();
+            renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
+            return document.getElementById("calculationWorksheet").cloneNode(true);
+        }
+    }
+});
+document.getElementById("refreshPrintWeather").addEventListener("click", async () => {
+    const button = document.getElementById("refreshPrintWeather"); button.disabled = true;
+    try { await ensureSiaLoaded(); await loadRouteWeather(true); await printComposer.refresh({ force: true }); }
+    catch (error) { document.getElementById("printCompositionStatus").textContent = `Météo : ${error.message}`; }
+    finally { button.disabled = false; }
+});
+for (const control of [aircraftRegistration, savedAircraft]) control.addEventListener("input", () => printComposer.invalidate());
+for (const control of [...Object.values(pdfFilterControls), ...Object.values(pdfSubfilterControls)])
+    control.addEventListener("change", () => printComposer.invalidate());
+for (const id of ["pdfFillColors", "pdfStrokeColors", "pdfTextColors"])
+    document.getElementById(id).addEventListener("change", () => printComposer.invalidate());
 // Independent startup read; does not apply any profile or change navigation inputs.
 refreshAircraftList().catch(error => { aircraftStorageStatus.textContent = error.message; });
 

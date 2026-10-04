@@ -101,9 +101,14 @@ async function connect(url) {
             const before = await evaluate(`({scroll:[viewer.scrollLeft,viewer.scrollTop],zoom:zoomIndicator.textContent,
                 overlay:document.getElementById('waypointOverlay').outerHTML})`);
             await page.send('Page.captureScreenshot', { format: 'png' }).then(r => fs.writeFileSync(path.join(output, name + '-screen.png'), Buffer.from(r.data, 'base64')));
-            await evaluate(`window.printReady=false; document.getElementById('printMap').click()`);
-            await until(`window.printReady || document.getElementById('status').textContent.startsWith('Impression carte :')`);
+            await evaluate(`window.printReady=false; document.querySelector('[data-domain="imprimer"]').click();
+                {const c=document.querySelector('[data-print-item="navlog"]');c.checked=false;c.dispatchEvent(new Event('change',{bubbles:true}));}`);
+            await until(`!document.getElementById('printComposedDocuments').disabled || document.getElementById('printCompositionErrors').textContent.length>0`);
+            await evaluate(`document.querySelector('.printCompositionFrame').contentWindow.print=()=>{window.printReady=true};document.getElementById('printComposedDocuments').click()`);
+            await until(`window.printReady`);
             assert.equal(await evaluate('window.printReady'), true, await evaluate('document.getElementById("status").textContent'));
+            await evaluate(`document.querySelector('[data-domain="carte"]').click()`);
+            await delay(100);
             const after = await evaluate(`({scroll:[viewer.scrollLeft,viewer.scrollTop],zoom:zoomIndicator.textContent,
                 overlay:document.getElementById('waypointOverlay').outerHTML})`);
             assert.deepEqual(after, before);
@@ -125,7 +130,6 @@ async function connect(url) {
             results.push({ name, stateUnchanged: true, pdf: name + '.pdf' });
             console.log('Verified ' + name);
             await browser.send('Target.closeTarget', { targetId });
-            await evaluate(`document.querySelector('iframe').remove()`);
         }
         console.log(JSON.stringify({ output, results }));
     } finally {

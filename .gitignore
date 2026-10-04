@@ -1,4 +1,6 @@
 node_modules/
+runtime/chromium/
+nav/notam-cache/
 .env
 .env.*
 *.log

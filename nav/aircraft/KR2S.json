@@ -3,6 +3,10 @@
   "version": 1,
   "name": "KR2S",
   "registration": "KR2S",
-  "speedKt": 140,
-  "fuelConsumptionLph": 15
+  "speedKt": 139.99999999999997,
+  "fuelConsumptionLph": 15,
+  "emptyWeightKg": 300,
+  "fuelReserveL": 15,
+  "taxiFuelReserveL": 3,
+  "maxTakeoffWeightKg": 500
 }

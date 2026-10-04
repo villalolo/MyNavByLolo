@@ -7,6 +7,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { parseCalibration } = require("./js/geography.mjs");
 const { isValidFuelConsumption } = require("./js/navigation-sheet.mjs");
 const { isValidAltitudeReference, isValidWaypointQnh, waypointQnh } = require("./js/waypoint-altitude.mjs");
+const { fetchSofiaRouteNotams } = require("./js/server/sofia-notam-provider.cjs");
 
 const MAX_BODY = 1024 * 1024;
 const FORMAT = "mynavai-route";
@@ -18,6 +19,8 @@ const STATIC_FILES = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/css/style.css", ["css/style.css", "text/css; charset=utf-8"]],
+    ["/css/calculations.css", ["css/calculations.css", "text/css; charset=utf-8"]],
+    ["/css/print-composer.css", ["css/print-composer.css", "text/css; charset=utf-8"]],
     ["/js/app.js", ["js/app.js", "text/javascript; charset=utf-8"]],
     ["/js/map-print.mjs", ["js/map-print.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-drag.mjs", ["js/waypoint-drag.mjs", "text/javascript; charset=utf-8"]],
@@ -27,9 +30,15 @@ const STATIC_FILES = new Map([
     ["/js/geography.mjs", ["js/geography.mjs", "text/javascript; charset=utf-8"]],
     ["/js/navigation-sheet.mjs", ["js/navigation-sheet.mjs", "text/javascript; charset=utf-8"]],
     ["/js/fuel-plan.mjs", ["js/fuel-plan.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/calculation-worksheet.mjs", ["js/calculation-worksheet.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/print-composer.mjs", ["js/print-composer.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/document-title.mjs", ["js/document-title.mjs", "text/javascript; charset=utf-8"]],
     ["/js/wind-navigation.mjs", ["js/wind-navigation.mjs", "text/javascript; charset=utf-8"]],
     ["/js/sidebar-domains.mjs", ["js/sidebar-domains.mjs", "text/javascript; charset=utf-8"]],
     ["/js/weather.mjs", ["js/weather.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/notam.mjs", ["js/notam.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/notam-filter.mjs", ["js/notam-filter.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/notam-publications.mjs", ["js/notam-publications.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-content-filter.mjs", ["js/pdf-content-filter.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-tile-renderer.mjs", ["js/pdf-tile-renderer.mjs", "text/javascript; charset=utf-8"]],
     ["/js/viewport-render.mjs", ["js/viewport-render.mjs", "text/javascript; charset=utf-8"]],
@@ -610,6 +619,10 @@ function createServer({ root = __dirname } = {}) {
             if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
                 fail(400, "Chemin interdit");
             }
+            if (pathname === "/api/notam/sofia") {
+                if (req.method !== "POST") fail(405, "Méthode non autorisée");
+                return json(res, 200, await fetchSofiaRouteNotams(await readBody(req)));
+            }
             if (pathname === "/api/sia/status") {
                 if (req.method !== "GET") fail(405, "MÃ©thode non autorisÃ©e");
                 return json(res, 200, discoverSiaSources(root));
@@ -736,7 +749,7 @@ if (require.main === module) {
         console.error(error.code === "EADDRINUSE" ? "Le port 3000 est déjà utilisé. Arrêtez l'ancien serveur." : error.message);
         process.exitCode = 1;
     });
-    server.listen(3000, "127.0.0.1", () => console.log("MyNavAI : http://localhost:3000 — Ctrl+C pour arrêter"));
+    server.listen(3000, "127.0.0.1", () => console.log("LoloNavLog : http://localhost:3000 — Ctrl+C pour arrêter"));
 }
 
 module.exports = { createServer, validateRoute, validateAircraft, validatePdfFilterProfile };

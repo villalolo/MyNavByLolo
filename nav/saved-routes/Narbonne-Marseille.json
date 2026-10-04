@@ -1,0 +1,57 @@
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "Narbonne - Marseille",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 80,
+  "fuelConsumptionLph": 15,
+  "windDirectionTrueDeg": 0,
+  "windSpeedKt": 0,
+  "magneticDeclinationDeg": 0,
+  "timerIntervalMinutes": 0,
+  "reverseRoute": false,
+  "includeReturnFuel": false,
+  "selectedAircraftId": "OL.json",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
+  "timerStartWaypointId": "c22b253e-163f-4fa7-af0a-d09a3124faca",
+  "waypoints": [
+    {
+      "id": "c22b253e-163f-4fa7-af0a-d09a3124faca",
+      "name": "LFNN",
+      "altitude": 10,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 258.56,
+      "y": 1664.512
+    },
+    {
+      "id": "bce7bb4b-4c44-403d-bbe0-ba34291abc2f",
+      "name": "SW",
+      "altitude": 1500,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 955.904,
+      "y": 1314.304
+    },
+    {
+      "id": "b508771f-0d44-4827-9b80-ae0c8b1cd2f3",
+      "name": "SB",
+      "altitude": null,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1513.984,
+      "y": 1341.952
+    },
+    {
+      "id": "6251083f-2405-404e-a514-808721f232a9",
+      "name": "LFML",
+      "altitude": 20,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 2243.072,
+      "y": 1324.544
+    }
+  ]
+}
