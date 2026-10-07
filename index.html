@@ -349,6 +349,7 @@
         <fieldset id="printDocumentSelection"><legend>Éléments à inclure</legend>
           <label><input type="checkbox" data-print-item="navlog" checked> Fiche de navigation / NavLog</label>
           <label><input type="checkbox" data-print-item="weather"> Météo METAR / TAF</label>
+          <label><input type="checkbox" data-print-item="notam"> NOTAM</label>
           <label><input type="checkbox" data-print-item="aircraft"> Données appareil</label>
           <label><input type="checkbox" data-print-item="map" checked> Carte principale / état actuel + navigation</label>
           <div id="printFilterProfiles"></div>
@@ -392,7 +393,6 @@
 <section id="navLogPreview" aria-label="Aperçu du NavLog" hidden>
     <div id="navLogPreviewContent">
 <section id="navigationPrintSheet" class="navLogPreviewPage" aria-label="Feuille de navigation">
-    <h1>LoloNavLog</h1>
     <h2 id="printRouteName"></h2>
     <p id="printReturnRoute" hidden><strong>ROUTE RETOUR</strong></p>
     <dl class="printSummary">

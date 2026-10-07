@@ -1,9 +1,10 @@
 import { MAP_PRINT_DOCUMENT_CSS } from "./map-print.mjs";
-import { APPLICATION_TITLE } from "./document-title.mjs";
+import { APPLICATION_TITLE, setTemporaryPrintTitle } from "./document-title.mjs";
 
 export const PRINT_DOCUMENTS = Object.freeze([
     { key: "navlog", title: "Fiche de navigation / NavLog", page: "navlog" },
     { key: "weather", title: "Météo METAR / TAF", page: "portrait" },
+    { key: "notam", title: "NOTAM", page: "portrait" },
     { key: "aircraft", title: "Données appareil", page: "portrait" },
     { key: "map", title: "Carte principale / état actuel", page: "map" },
     { key: "calculations", title: "Feuille de calculs", page: "calculations" }
@@ -13,7 +14,7 @@ export const DEFAULT_PRINT_SELECTION = Object.freeze(["navlog", "map"]);
 export function orderedPrintDocuments(selection, profiles = []) {
     const maps = profiles.map(profile => ({ key: `profile:${profile.filename}`,
         title: `Carte — ${profile.name}`, page: "map", profile }));
-    const all = [...PRINT_DOCUMENTS.slice(0, 4), ...maps, PRINT_DOCUMENTS[4]];
+    const all = [...PRINT_DOCUMENTS.slice(0, 5), ...maps, PRINT_DOCUMENTS[5]];
     return all.filter(item => selection.has(item.key));
 }
 
@@ -32,6 +33,11 @@ export class PrintCompositionState {
         if (included) this.selection.add(key); else this.selection.delete(key);
         this.version++;
         this.result = null;
+    }
+    invalidateDocument(key) {
+        if (!this.selection.has(key) && !this.cache.has(key) && !this.pending.has(key)) return false;
+        this.cache.delete(key); this.pending.delete(key); this.version++; this.result = null;
+        return true;
     }
     reconcileProfiles(profiles) {
         this.profiles = profiles;
@@ -134,6 +140,15 @@ export const PRINT_COMPOSITION_DOCUMENT_CSS = `
     .printWeather .weatherDecoded { white-space:pre-line; line-height:1.4; }
     .printWeather .weatherRawLabel { font-size:9pt; font-weight:bold; }
     .printWeather .weatherUsedFor { font-size:9pt; }
+    .printNotam { color:#111; font-size:9pt; }
+    .printNotam h1 { margin:0 0 3mm; font-size:16pt; }
+    .printNotam h2 { margin:0; font-size:10pt; overflow-wrap:anywhere; }
+    .printNotamStale, .printNotamEmpty { margin:0 0 2mm; font-size:8.5pt; }
+    .printNotamStale { font-weight:700; }
+    .printNotamBlock { margin:0 0 2mm; padding:1.6mm 2mm; border:0.2mm solid #aaa; }
+    .printNotamBlockHeader { break-inside:avoid; break-after:avoid; }
+    .printNotamReferences { margin:0.6mm 0 1mm; font-size:8pt; font-weight:700; }
+    .printNotamRaw { margin:1mm 0 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; font:8pt/1.28 Consolas,monospace; orphans:3; widows:3; }
     .printAircraft dl { display:grid; grid-template-columns:1fr 1fr; gap:3mm; }
     .printAircraft dt { font-weight:bold; }
     .printAircraft dd { margin:0; }
@@ -144,13 +159,17 @@ export const PRINT_COMPOSITION_DOCUMENT_CSS = `
         .printDocumentLabel { display:none !important; }
         .printDocument h1, .printDocument h2, .printDocument h3 { break-after:avoid; }
         .printWeather .weatherProduct, .printAircraft dl { break-inside:avoid; }
+        .printNotam h1 { break-after:avoid; }
+        .printNotamShort { break-inside:avoid; }
+        .printNotamBlockHeader { break-inside:avoid; break-after:avoid; }
+        .printNotamRaw { overflow:visible; }
     }`;
 
 export function composePrintDocument(doc, documents, styles, documentTitle = APPLICATION_TITLE) {
     doc.documentElement.lang = "fr";
-    doc.title = documentTitle;
     doc.head.replaceChildren();
     doc.body.replaceChildren();
+    doc.title = documentTitle;
     const style = doc.createElement("style"); style.textContent = styles; doc.head.appendChild(style);
     const root = doc.createElement("section"); root.id = "navLogPreview";
     const content = doc.createElement("div"); content.id = "navLogPreviewContent";
@@ -166,6 +185,32 @@ export function composePrintDocument(doc, documents, styles, documentTitle = APP
     return root;
 }
 
+export function printComposedFrame(doc, frame, printTitle) {
+    const frameWindow = frame.contentWindow;
+    const frameDocument = frame.contentDocument;
+    const restoreMainTitle = setTemporaryPrintTitle(doc, printTitle);
+    const session = {
+        active: true,
+        cleanup() {
+            if (!this.active) return;
+            this.active = false;
+            frameWindow?.removeEventListener?.("afterprint", this.cleanup);
+            restoreMainTitle();
+        }
+    };
+    session.cleanup = session.cleanup.bind(session);
+    try {
+        frameDocument.title = doc.title;
+        frameWindow.addEventListener("afterprint", session.cleanup, { once: true });
+        frameWindow.focus();
+        frameWindow.print();
+    } catch (error) {
+        session.cleanup();
+        throw error;
+    }
+    return session;
+}
+
 export function buildAircraftPrintSummary(doc, aircraft) {
     if (!aircraft) throw new Error("Aucun profil avion sélectionné. Sélectionnez un appareil ou retirez ce document.");
     const section = doc.createElement("section"); section.className = "printAircraft";
@@ -179,18 +224,54 @@ export function buildAircraftPrintSummary(doc, aircraft) {
     return section;
 }
 
+export function buildNotamPrintDocument(doc, { evaluations = [], stale = false, emptyMessage = "Aucun NOTAM correspondant aux filtres actifs." } = {}) {
+    const section = doc.createElement("section"); section.className = "printNotam";
+    const heading = doc.createElement("h1"); heading.textContent = "NOTAM"; section.appendChild(heading);
+    if (stale) {
+        const warning = doc.createElement("p"); warning.className = "printNotamStale";
+        warning.textContent = "Trajet modifié — briefing NOTAM conservé sans actualisation."; section.appendChild(warning);
+    }
+    if (!evaluations.length) {
+        const empty = doc.createElement("p"); empty.className = "printNotamEmpty"; empty.textContent = emptyMessage;
+        section.appendChild(empty); return section;
+    }
+    for (const evaluation of evaluations) {
+        const item = evaluation?.item || {};
+        const block = doc.createElement("article"); block.className = "printNotamBlock";
+        block.dataset.status = evaluation?.status || "visible";
+        const rawText = String(item.rawText ?? "");
+        if (rawText.length <= 360) block.classList.add("printNotamShort");
+        const header = doc.createElement("header"); header.className = "printNotamBlockHeader";
+        const id = doc.createElement("h2"); id.textContent = String(item.officialId || "NOTAM sans identifiant"); header.appendChild(id);
+        const references = evaluation?.publicationReferences || [];
+        if (references.length) {
+            const referenceList = doc.createElement("p"); referenceList.className = "printNotamReferences";
+            referenceList.textContent = references.map(reference => reference.displayReference || reference.label).filter(Boolean).join(" · ");
+            if (referenceList.textContent) header.appendChild(referenceList);
+        }
+        block.appendChild(header);
+        const raw = doc.createElement("pre"); raw.className = "printNotamRaw";
+        // The original SOFIA text contains the complete official A)/Q)/D)/E)/F)/G) fields.
+        // Never use the parsed single-line E) value when rawText is available.
+        raw.textContent = rawText;
+        block.appendChild(raw); section.appendChild(block);
+    }
+    return section;
+}
+
 export function installPrintComposer({ doc = document, builders, getKey, listProfiles, getPrintTitle = () => APPLICATION_TITLE }) {
     const state = new PrintCompositionState();
     const choices = doc.getElementById("printDocumentSelection"), profileChoices = doc.getElementById("printFilterProfiles");
     const status = doc.getElementById("printCompositionStatus"), errors = doc.getElementById("printCompositionErrors");
     const preview = doc.getElementById("printCompositionPreview"), printButton = doc.getElementById("printComposedDocuments");
     const refreshButton = doc.getElementById("refreshPrintPreview");
-    let frame = null, ready = false, task = 0;
+    let frame = null, ready = false, task = 0, activePrintSession = null;
     const nativeRoot = doc.createElement("section"); nativeRoot.id = "composedPrintRoot"; doc.body.appendChild(nativeRoot);
     const nativeStyle = doc.createElement("style"); nativeStyle.media = "print"; doc.head.appendChild(nativeStyle);
     const nativeOverrides = `body.printCompositionNative > :not(#composedPrintRoot) {display:none !important;}
         body.printCompositionNative > #composedPrintRoot {display:block !important;}`;
     function clearPreview(message) {
+        activePrintSession?.cleanup(); activePrintSession = null;
         ready = false; printButton.disabled = true;
         preview.replaceChildren(); nativeRoot.replaceChildren(); frame = null;
         preview.style.height = "";
@@ -271,24 +352,34 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
     });
     refreshButton.addEventListener("click", () => refresh({ profiles: true, force: true }));
     printButton.addEventListener("click", async () => {
-        if (!ready || !frame) return;
+        if (!ready || !frame || activePrintSession?.active) return;
         if (getKey() !== state.contextKey) { invalidate(); return; }
         const printingFrame = frame, printingTask = task;
         try {
             await printingFrame.contentDocument.fonts.ready;
             if (!ready || printingTask !== task || printingFrame !== frame) return;
             if (getKey() !== state.contextKey) { invalidate(); return; }
-            printingFrame.contentDocument.title = getPrintTitle();
-            printingFrame.contentWindow.focus(); printingFrame.contentWindow.print();
+            const printTitle = getPrintTitle();
+            activePrintSession = printComposedFrame(doc, printingFrame, printTitle);
+            if (!activePrintSession.active) activePrintSession = null;
         } catch (error) { status.textContent = `Impression indisponible : ${error.message}`; }
     });
+    function invalidateDocument(key) {
+        const selected = state.selection.has(key);
+        if (!state.invalidateDocument(key)) return false;
+        if (selected) {
+            task++;
+            clearPreview("Les NOTAM filtrés ont changé. Actualisez l’aperçu avant d’imprimer.");
+        }
+        return true;
+    }
     function invalidate() {
         if (!state.invalidate(getKey())) return;
         task++;
         clearPreview("Les données ont changé. Actualisez l’aperçu avant d’imprimer.");
     }
     doc.defaultView.addEventListener("resize", fitPreview);
-    return { state, refresh, invalidate, enter: () => refresh({ profiles: true }),
+    return { state, refresh, invalidate, invalidateDocument, enter: () => refresh({ profiles: true }),
         activateNativePrint() { doc.body.classList.add("printCompositionNative"); },
         deactivateNativePrint() { doc.body.classList.remove("printCompositionNative"); },
         get ready() { return ready; } };

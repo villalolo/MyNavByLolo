@@ -1,7 +1,7 @@
 import * as pdfjsLib
     from "../node_modules/pdfjs-dist/build/pdf.mjs";
 import { visibleMapPrintPlan, printOverlayCopy, renderVisibleMap, buildMapPrintDocument } from "./map-print.mjs";
-import { installPrintComposer, buildAircraftPrintSummary } from "./print-composer.mjs";
+import { installPrintComposer, buildAircraftPrintSummary, buildNotamPrintDocument } from "./print-composer.mjs";
 import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle } from "./document-title.mjs";
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
@@ -452,6 +452,7 @@ function renderNotamResult(result) {
 function updateNotamFilterView() {
     notamFilterState = readNotamFilterControls();
     if (notamResult) renderNotamResult(notamResult);
+    if (printComposer) printComposer.invalidateDocument("notam");
 }
 function setNotamFilterProfile(factory) {
     notamFilterState = factory();
@@ -479,6 +480,7 @@ async function loadNotam(force = false) {
         statusNode.textContent = "Lecture du PIB…"; sidebarStatus.textContent = statusNode.textContent;
         notamResult = payload; notamResultKey = currentNotamRouteKey(); notamResultStale = false;
         renderNotamResult(payload);
+        if (printComposer) printComposer.invalidateDocument("notam");
         statusNode.textContent = payload.complete ? "Terminé" : "Terminé — avertissement de complétude";
         sidebarStatus.textContent = statusNode.textContent;
     } catch (error) {
@@ -3281,7 +3283,6 @@ function navigationDocumentTitle() {
     return buildNavigationDocumentTitle({
         waypoints: getEffectiveWaypoints(),
         registration: aircraftRegistration.value,
-        aircraftName: aircraftName.value,
         resolveAerodrome: waypoint => siaModel ? endpointAerodromeRadio(siaModel, waypoint) : null
     });
 }
@@ -3503,6 +3504,13 @@ printComposer = installPrintComposer({ getKey: printContextKey, getPrintTitle: n
             renderRouteWeather(routeWeatherLocations(), { status: weatherStatus, cards });
             if (!cards.querySelector("pre")) throw new Error("Aucune donnée METAR / TAF disponible pour la route. Actualisez la météo ou retirez ce document.");
             return node;
+        },
+        notam() {
+            const filtered = notamResult
+                ? applyLocalNotamFilters(notamResult, readNotamFilterControls(), notamFilterContext())
+                : null;
+            return buildNotamPrintDocument(document, { evaluations: filtered?.visible || [], stale: notamResultStale,
+                emptyMessage: notamResult ? "Aucun NOTAM correspondant aux filtres actifs." : "Aucun briefing NOTAM chargé." });
         },
         aircraft() {
             const optional = (input, unit) => String(input.value).trim() === "" ? "Non renseigné" : `${input.value} ${unit}`;

@@ -20,16 +20,16 @@ export function printEndpointName(waypoint, resolveAerodrome) {
     return name && identifier ? `${name}(${identifier})` : fallback;
 }
 
-export function aircraftPrintSuffix({ registration, name } = {}) {
-    return sanitizeDocumentTitle(registration) || sanitizeDocumentTitle(name);
+export function aircraftPrintSuffix({ registration } = {}) {
+    return sanitizeDocumentTitle(registration);
 }
 
-export function buildNavigationDocumentTitle({ date = new Date(), waypoints = [], resolveAerodrome, registration, aircraftName } = {}) {
+export function buildNavigationDocumentTitle({ date = new Date(), waypoints = [], resolveAerodrome, registration } = {}) {
     const origin = printEndpointName(waypoints[0], resolveAerodrome);
     const destination = printEndpointName(waypoints.at(-1), resolveAerodrome);
-    const route = origin && destination ? `${origin} - ${destination}` : origin || destination || "Navigation";
-    const suffix = aircraftPrintSuffix({ registration, name: aircraftName });
-    return sanitizeDocumentTitle([formatPrintDate(date), route, suffix].filter(Boolean).join(" "));
+    const route = origin && destination ? `${origin}-${destination}` : origin || destination || "Navigation";
+    const suffix = aircraftPrintSuffix({ registration });
+    return sanitizeDocumentTitle([route, suffix, formatPrintDate(date)].filter(Boolean).join(" "));
 }
 
 export function setTemporaryPrintTitle(doc, title) {

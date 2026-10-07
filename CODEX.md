@@ -1,5 +1,33 @@
 # LoloNavLog technical context and working instructions
 
+## CODEX-044-IMPL1 — composer Save as PDF title lifecycle (2026-10-07)
+
+**Imprimer** prints its composed iframe. Chromium derives the Save as PDF suggested filename from the main tab title, so the composer sets the main document and iframe titles to the same generated navigation title immediately before iframe printing. The main title remains active until the iframe's `afterprint` event, then returns to `LoloNavLog`; a print-start failure or discarded preview also restores it. Main-window Ctrl+P keeps its existing `beforeprint`/`afterprint` path. The title format and printed content are unchanged.
+
+Verification: 466 deterministic tests pass. The real Chrome kiosk Save as PDF check in `test/manual-print-filename.cjs` clicks the app's Imprimer button for LFMU → LFMT / JF-BOL with a fixed 2026-10-07 local date. Chrome saved `BEZIERS VIAS(LFMU)-MONTPELLIER MEDITERRANEE(LFMT) JF-BOL 20261007.pdf`; the main and iframe titles were dynamic at iframe `beforeprint`, and the main tab returned to `LoloNavLog` after `afterprint`. The isolated browser profile and PDF are under the OS temporary directory.
+
+## CODEX-044 — compact NavLog print header and PDF title (2026-10-07)
+
+The printed navigation sheet no longer contains the visible `LoloNavLog` heading. Its route heading and compact navigation/aircraft metadata remain; the normal application title and toolbar branding remain `LoloNavLog`. The table header continues to repeat on later printed pages.
+
+The shared print title is `DepartureName(ICAO)-ArrivalName(ICAO) Registration YYYYMMDD`, with a single hyphen between endpoint tokens and the local print-generation date at the end. Exact endpoint matches use the current SIA model through `endpointAerodromeRadio()`, preferring the existing SIA name fields; arbitrary/manual points keep their entered waypoint names. The current aircraft registration field supplies the optional registration token. An empty registration omits the token without replacing it with an aircraft model. Windows-invalid filename characters are replaced with spaces while valid spaces, parentheses and hyphens remain. The helper supplies the composed iframe title and temporary top-level `document.title` during print; `afterprint` restores `LoloNavLog`.
+
+The loaded 2026-09-03 SIA datasets name LFMU `BEZIERS VIAS` and LFMT `MONTPELLIER MEDITERRANEE`, so the exact source-derived acceptance title is `BEZIERS VIAS(LFMU)-MONTPELLIER MEDITERRANEE(LFMT) JF-BOL 20261007`. The shorter illustrative spelling `Bezier VIAS(LFMU)-Montpellier(LFMT)` is not present in those datasets; no airport-name exceptions were added.
+
+Verification: **463 deterministic tests across 29 files pass**, including title format, SIA endpoint resolution, arbitrary point and missing-registration fallbacks, sanitization, temporary title restoration, normal branding, and existing composer behavior. The isolated Chrome print acceptance uses a read-only LFMU → LFMT route fixture, `JF-BOL`, and a fixed local 2026-10-07 print date. Its composed iframe title and temporary top-level title match the exact source-derived title above; `afterprint` restores `LoloNavLog`. The first printed PDF page has no visible `LoloNavLog`, while the normal UI still has it. The acceptance PDF was saved under the matching title with `.pdf`; the earlier composer scenario also retained its 16 nonempty pages and existing selected sections. The Chrome check uses `Page.printToPDF`, not an interactive printer dialog. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-r2ZzQb`.
+
+## CODEX-043 — optional NOTAM section in Imprimer (2026-10-07)
+
+The existing **Imprimer** section-selection fieldset now includes an optional **NOTAM** checkbox, off by default like the other optional documents. It uses the shared print composer and its preview/final-print document; it adds no separate print path or persistent selection setting.
+
+At document-build time, the composer applies the current local NOTAM controls and route context to the NOTAM result already held in application memory. Only `visible` and `uncertain` evaluations are printed; locally hidden items, including permanent NOTAM while **PERM** is off, are excluded. Removing all filters makes newly visible items eligible. Filter changes invalidate only the cached NOTAM print block and do not rerender cached maps.
+
+Each included item prints from its complete official `rawText`, regardless of screen accordion state. This preserves its available ID, DU/AU, A), Q), D), E), F) and G) text without using the parsed one-line E) projection. Parsed SUP AIP references are repeated as plain text. A stale briefing keeps a visible stale notice and is never silently refreshed by printing; the print builder does not contact SOFIA or change raw data or filter state.
+
+The portrait NOTAM section has a clear **NOTAM** heading and compact readable blocks. Short blocks avoid a page split where practical; long E) text stays in normal flow, wraps, and can continue across pages. The heading stays with the first item, and the raw text has no clipping height or hidden overflow.
+
+Verification: **464 deterministic tests pass across 29 files**, including composer selection/cache regressions, current filters, PERM behavior, raw-content preservation, SUP AIP text, collapsed-screen independence, and existing print sections. `test/manual-print-composer.cjs` uses isolated Chrome with three in-memory fixture NOTAMs and a long E) field: unchecked output omits NOTAM; checked output prints the two visible notices while PERM is off; **Supprimer tous les filtres** admits the permanent notice; turning PERM off removes it again. The screen accordions were collapsed throughout print checks. PDF text contains the complete long E) ending, A)/Q)/D)/F)/G), DU/AU and `SUP AIP 208/26`; the resulting composed file has **16 nonempty portrait/landscape A4 pages**. Printing made no additional SOFIA request and did not mutate fixture raw data. Existing NavLog, weather, aircraft, map/profile and Calculs sections remained in the composed print. Artifacts: `C:/Users/AIAgent/AppData/Local/Temp/mynavai-map-print-IhKoUw`.
+
 ## CODEX-041-IMPL2-FIX2 - controles de filtres NOTAM
 
 La colonne contextuelle NOTAM propose maintenant `Filtres par defaut` et `Supprimer tous les filtres`. Le profil par defaut reste SFC-FL050, corridor 20 NM, VFR active, IFR desactive, PERM desactive, obstacles actifs avec seuil 500 ft AGL, et seules les categories operationnelles principales sont activees ; procedures IFR, informations generales FIR et sol des aerodromes de transit restent desactivees.
@@ -50,7 +78,7 @@ Le runtime Chrome privé est attendu dans runtime/chromium/ et ce dossier est ig
 
 The visible product name is **LoloNavLog**. The workspace (C:\MyNacAI), package name, API/storage paths, route format (mynavai-route), aircraft format (MyNavAI-aircraft), diagnostic globals and legacy migration keys remain unchanged for compatibility.
 
-Every navigation print path uses js/document-title.mjs. Its title is YYYYMMDD OriginName(ORIG) - DestinationName(DEST) AircraftCode, using the local calendar date. The current effective route supplies the first and last waypoints. Exact SIA endpoint lookup uses endpointAerodromeRadio() and the source aerodrome name plus its ICAO identifier; a waypoint without an exact match remains its entered name, with no nearest-airport substitution. Registration is preferred over the aircraft name, and either is omitted cleanly when absent.
+Every navigation print path uses js/document-title.mjs. CODEX-044 above defines its current route-first title, print date, and registration-only behavior; the original CODEX-040 date-first title and aircraft-name fallback have been superseded. The current effective route supplies the first and last waypoints. Exact SIA endpoint lookup uses endpointAerodromeRadio() and the source aerodrome name plus its ICAO identifier; a waypoint without an exact match remains its entered name, with no nearest-airport substitution.
 
 Illegal Windows filename characters (\ / : * ? " < > |) are replaced, whitespace is normalized, and .pdf is not included. The composed package, retained NavLog, Calculs and map print helpers accept the same title. During a top-level browser print the title is set temporarily and restored to **LoloNavLog** on afterprint; the composed iframe receives the same title for its own print dialog.
 

@@ -761,7 +761,6 @@ body {
     font-family: Arial, sans-serif;
     font-size: 9pt;
 }
-#navLogPreview #navigationPrintSheet h1 { font-size: 18pt; margin: 0 0 2mm; }
 #navLogPreview #navigationPrintSheet h2 { font-size: 13pt; margin: 0 0 2mm; overflow-wrap: anywhere; }
 #navLogPreview .printSummary {
     display: flex;
@@ -1275,7 +1274,6 @@ dialog legend { color: var(--text-secondary); }
         color-scheme: light;
     }
 
-    #navigationPrintSheet h1 { font-size: 18pt; margin: 0 0 2mm; }
     #navigationPrintSheet h2 { font-size: 13pt; margin: 0 0 2mm; overflow-wrap: anywhere; }
 
     .printSummary {
@@ -1285,7 +1283,7 @@ dialog legend { color: var(--text-secondary); }
         margin: 0 0 3mm;
         break-inside: avoid;
     }
-    #navigationPrintSheet h1, #navigationPrintSheet h2 { break-after: avoid; }
+    #navigationPrintSheet h2 { break-after: avoid; }
     #printReturnRoute { font-size: 13pt; border: 0.4mm solid black; padding: 2mm; margin: 0 0 3mm; break-after: avoid; }
     .printSummary > div { break-inside: avoid; }
     #printWind { display: flex; align-items: center; gap: 1mm; white-space: nowrap; }
