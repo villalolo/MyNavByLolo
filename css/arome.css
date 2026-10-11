@@ -1,0 +1,40 @@
+#aromeView { position:absolute; inset:0; background:var(--bg-app); display:flex; flex-direction:column; overflow:hidden; }
+#aromeView[hidden], #aromeControls[hidden], #tafMetarControls[hidden] { display:none; }
+#aromeMapViewport { position:relative; flex:1; min-height:0; overflow:auto; background:white; cursor:grab; touch-action:none; }
+#aromeMap { position:relative; background:white; }
+#aromeTiles canvas, #aromeRoute, #aromeBarbs { position:absolute; left:0; top:0; }
+#aromeRoute { pointer-events:none; overflow:visible; }
+#aromeRoute path { fill:none; stroke:rgba(118,83,32,.78); stroke-width:4; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
+#aromeRoute .aromeRouteHighlight { stroke:rgba(255,211,125,.88); stroke-width:1.8; }
+#aromeRoute circle { fill:rgba(255,231,188,.9); stroke:rgba(107,71,25,.9); stroke-width:1.6; vector-effect:non-scaling-stroke; }
+#aromeBarbs { overflow:hidden; pointer-events:none; }
+#aromeBarbs g { pointer-events:all; cursor:help; }
+#aromeBarbs g:focus { outline:none; filter:drop-shadow(0 0 3px var(--accent)); }
+.aromeMapToolbar { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); }
+#aromeMapCaption { color:var(--text-secondary); font-size:13px; }
+#aromeMapStatus, #aromeInspection { margin:0; padding:6px 12px; font-size:13px; white-space:pre-line; }
+#aromeInspection { box-sizing:border-box; height:66px; flex:none; line-height:18px; overflow:auto; }
+#aromeMapStatus:empty { display:none; }
+#aromeControls output { display:block; margin:5px 0 16px; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+#aromeControls input[type=range] { width:100%; accent-color:var(--accent); }
+#aromeDownloadPanel { margin:8px 0 12px; padding:8px; border:1px solid var(--border); border-radius:8px; }
+#aromeDownloadPanel h3 { margin:0 0 7px; font-size:14px; }
+#aromeDownloadPanel button { width:100%; margin-bottom:5px; }
+#aromeDownloadModel, #aromeSelectionSummary, #aromeDownloadOptionsStatus { margin:4px 0; font-size:12px; }
+#aromePeriodList { max-height:240px; overflow:auto; }
+.aromePeriodOption { display:flex; align-items:flex-start; gap:6px; margin:4px 0; font-size:12px; line-height:1.35; }
+.aromePeriodOption input { flex:none; margin:2px 0 0; }
+#aromeDownloadOptionsStatus[data-kind="error"] { color:var(--danger,#b42318); }
+#aromeControls button { margin-bottom:12px; }
+#aromeApiKeyPanel { margin:10px 0 14px; padding:9px 10px 1px; border:1px solid var(--border); border-radius:8px; background:rgba(127,127,127,.06); }
+#aromeApiKeyPanel p { margin:0 0 6px; font-size:13px; }
+#aromeApiKeyPanel button { margin:3px 0 6px; }
+#aromeApiKeyStatus { font-weight:600; }
+#aromeApiKeyExpiry:empty, #aromeApiKeyMessage:empty { display:none; }
+.aromeApiKeyValidity { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; margin:4px 0; font-size:13px; }
+.aromeApiKeyInstructions { color:var(--text-secondary); }
+#aromeApiKeyPanel label { display:block; margin:4px 0; font-size:13px; font-weight:600; }
+#aromeApiKeyPaste { box-sizing:border-box; width:100%; min-height:62px; margin:0 0 4px; padding:7px; resize:vertical; font:12px/1.4 ui-monospace,Consolas,monospace; }
+#aromeApiKeyMessage[data-kind="error"] { color:var(--danger,#b42318); }
+.aromeLegend { height:6px; border-radius:3px; background:linear-gradient(90deg,rgb(105,191,244),rgb(35,115,223),rgb(70,65,185),rgb(143,48,201)); }
+#viewer.aromeActive { position:relative; overflow:hidden; }

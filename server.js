@@ -8,6 +8,8 @@ const { parseCalibration } = require("./js/geography.mjs");
 const { isValidFuelConsumption } = require("./js/navigation-sheet.mjs");
 const { isValidAltitudeReference, isValidWaypointQnh, waypointQnh } = require("./js/waypoint-altitude.mjs");
 const { fetchSofiaRouteNotams } = require("./js/server/sofia-notam-provider.cjs");
+const { createAromeProvider, safeError: aromeError } = require("./js/server/arome-provider.cjs");
+const { createMeteoFranceAuthenticator } = require("./js/server/meteo-france-auth.cjs");
 
 const MAX_BODY = 1024 * 1024;
 const FORMAT = "mynavai-route";
@@ -16,6 +18,10 @@ const PDF_FILTER_MASTERS = Object.freeze(["images", "vectors", "text", "other"])
 const PDF_FILTER_SUBGROUPS = Object.freeze(["image-tiles", "image-large", "vector-neutral", "vector-blue",
     "vector-red", "vector-green", "vector-other", "text-neutral", "text-blue-green", "text-warm"]);
 const STATIC_FILES = new Map([
+    ["/js/arome.mjs", ["js/arome.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/arome-api-key.mjs", ["js/arome-api-key.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/arome-view.mjs", ["js/arome-view.mjs", "text/javascript; charset=utf-8"]],
+    ["/css/arome.css", ["css/arome.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/css/style.css", ["css/style.css", "text/css; charset=utf-8"]],
@@ -599,8 +605,29 @@ function json(res, status, data) {
     res.end(JSON.stringify(data));
 }
 
-function createServer({ root = __dirname } = {}) {
+function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchImpl, aromeRunner } = {}) {
     root = fs.realpathSync(root);
+    const meteoAuth = meteoFranceAuthenticator || createMeteoFranceAuthenticator({ root });
+    const arome = createAromeProvider({ root, ...(aromeFetchImpl ? { fetchImpl: aromeFetchImpl } : {}), ...(aromeRunner ? { runner: aromeRunner } : {}) });
+    const safeKeyStatus = value => ({
+        present: value?.present === true,
+        valid: value?.valid === true,
+        status: ["missing", "invalid", "expired", "valid"].includes(value?.status) ? value.status : "invalid",
+        expiresAt: typeof value?.expiresAt === "string" ? value.expiresAt : null,
+        remainingDays: Number.isInteger(value?.remainingDays) && value.remainingDays >= 0 ? value.remainingDays : null
+    });
+    const safeKeySaveError = error => {
+        const code = ["API_KEY_EMPTY", "API_KEY_EXPIRED", "API_KEY_INVALID", "API_KEY_STORAGE_FAILED"].includes(error?.code)
+            ? error.code : "API_KEY_STORAGE_FAILED";
+        const message = {
+            API_KEY_EMPTY: "Collez une clé API Météo-France avant de l’enregistrer.",
+            API_KEY_EXPIRED: "Clé API expirée.",
+            API_KEY_INVALID: "Clé API invalide.",
+            API_KEY_STORAGE_FAILED: "Impossible d’enregistrer la clé API. La clé précédente est conservée."
+        }[code];
+        const status = code === "API_KEY_EMPTY" ? 400 : code === "API_KEY_STORAGE_FAILED" ? 500 : 422;
+        return { status, body: { error: { code, message } } };
+    };
     ensureRouteDirectory(root);
     ensureAircraftDirectory(root);
     ensurePdfFilterProfileDirectory(root);
@@ -618,6 +645,54 @@ function createServer({ root = __dirname } = {}) {
             catch { fail(400, "URL invalide"); }
             if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
                 fail(400, "Chemin interdit");
+            }
+            if (pathname.startsWith("/api/arome/")) {
+                try {
+                    if (pathname === "/api/arome/api-key" && req.method === "GET")
+                        return json(res, 200, safeKeyStatus(await meteoAuth.getApiKeyStatus()));
+                    if (pathname === "/api/arome/api-key" && req.method === "POST") {
+                        const body = await readBody(req);
+                        if (!object(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, "apiKey") || typeof body.apiKey !== "string")
+                            fail(422, "Requête d’enregistrement de clé API invalide");
+                        try {
+                            return json(res, 200, safeKeyStatus(await meteoAuth.saveApiKey(body.apiKey)));
+                        } catch (error) {
+                            const safe = safeKeySaveError(error);
+                            return json(res, safe.status, safe.body);
+                        }
+                    }
+                    if (pathname === "/api/arome/api-key/portal" && req.method === "POST") {
+                        try {
+                            const result = await meteoAuth.openManualApiKeyPortal();
+                            if (!["login", "configuration"].includes(result?.destination))
+                                throw Object.assign(new Error("Unexpected portal destination"), { code: "PORTAL_STATE_UNKNOWN" });
+                            return json(res, 200, { destination: result.destination });
+                        } catch (error) {
+                            const code = ["CHROMIUM_MISSING", "CHROMIUM_UNAVAILABLE", "PORTAL_UNAVAILABLE", "PORTAL_STATE_UNKNOWN",
+                                "LOGIN_PAGE_TIMEOUT", "LOGIN_FORM_TIMEOUT", "CONFIG_PAGE_TIMEOUT"].includes(error?.code) ? error.code : "PORTAL_UNAVAILABLE";
+                            const message = {
+                                CHROMIUM_MISSING: "Le Chromium privé Météo-France est introuvable.",
+                                CHROMIUM_UNAVAILABLE: "Impossible d’ouvrir la fenêtre Chromium Météo-France.",
+                                PORTAL_UNAVAILABLE: "Le portail Météo-France est inaccessible.",
+                                PORTAL_STATE_UNKNOWN: "L’état du portail Météo-France n’a pas pu être déterminé.",
+                                LOGIN_PAGE_TIMEOUT: "La page de connexion Météo-France n’a pas été atteinte.",
+                                LOGIN_FORM_TIMEOUT: "Le formulaire de connexion Météo-France n’est pas visible.",
+                                CONFIG_PAGE_TIMEOUT: "La configuration de clé API Météo-France n’est pas prête."
+                            }[code];
+                            return json(res, 503, { error: { code, message } });
+                        }
+                    }
+                    if (pathname === "/api/arome/catalog" && req.method === "GET") return json(res, 200, await arome.discover(new URL(req.url, "http://localhost").searchParams.get("refresh") === "1"));
+                    if (pathname === "/api/arome/download-options" && req.method === "GET") {
+                        const options = await arome.discoverRemote(new URL(req.url, "http://localhost").searchParams.get("refresh") === "1");
+                        return json(res, 200, { runTime: options.runTime, groups: options.groups.map(({ name, hours, bytes }) => ({ name, hours, bytes })) });
+                    }
+                    if (pathname === "/api/arome/wind" && req.method === "POST") return json(res, 202, arome.start(await readBody(req)));
+                    if (pathname === "/api/arome/update" && req.method === "POST") return json(res, 202, arome.update(await readBody(req)));
+                    if (/^\/api\/arome\/jobs\/[a-f0-9-]+$/.test(pathname) && req.method === "GET")
+                        return json(res, 200, arome.job(pathname.split("/").at(-1)));
+                    return json(res, 404, { error: { code: "NOT_FOUND", message: "API AROME introuvable ou méthode non autorisée." } });
+                } catch (error) { return json(res, error.status || 502, { error: aromeError(error) }); }
             }
             if (pathname === "/api/notam/sofia") {
                 if (req.method !== "POST") fail(405, "Méthode non autorisée");

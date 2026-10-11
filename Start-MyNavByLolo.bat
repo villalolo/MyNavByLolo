@@ -3,6 +3,8 @@ title MyNavAI Launcher
 
 cd /d "%~dp0"
 
+set METEOFRANCE_HEADFUL=1
+
 echo.
 echo ==============================
 echo        MyNavAI

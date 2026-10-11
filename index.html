@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="css/calculations.css">
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/print-composer.css">
+    <link rel="stylesheet" href="css/arome.css">
 </head>
 
 <body>
@@ -243,6 +244,52 @@
 
       <section id="meteoPanel" class="domainPanel" data-domain-panel="meteo" hidden>
         <h2>Meteo</h2>
+        <nav class="notamSubNavigation" aria-label="Vues météo">
+          <button id="tafMetarSubtab" type="button" aria-pressed="true" class="selected">TAF/METAR</button>
+          <button id="aromeSubtab" type="button" aria-pressed="false">AROME</button>
+        </nav>
+        <section id="aromeControls" hidden>
+          <p>Vent AROME · Météo-France · grille 0,025°</p>
+          <div id="aromeApiKeyPanel" aria-label="Validité de la clé API Météo-France">
+            <p id="aromeApiKeyStatus">Clé API Météo-France : vérification locale…</p>
+            <p id="aromeApiKeyExpiry"></p>
+            <div class="aromeApiKeyValidity">
+              <span>Validité 3 ans : <strong id="aromeApiKeyValiditySeconds">94608000</strong> secondes</span>
+              <button id="aromeApiKeyCopyValidity" type="button">Copier 94608000</button>
+            </div>
+            <p class="aromeApiKeyInstructions">Dans le portail, choisissez « API Key », entrez 94608000, cliquez « Generate Token », puis copiez la clé générée ici.</p>
+            <button id="aromeApiKeyPortal" type="button">Ouvrir le portail Météo-France</button>
+            <label for="aromeApiKeyPaste">Clé API générée</label>
+            <textarea id="aromeApiKeyPaste" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Coller ici la clé API Météo-France"></textarea>
+            <button id="aromeApiKeySave" type="button">Enregistrer la clé</button>
+            <p id="aromeApiKeyMessage" role="status" aria-live="polite"></p>
+          </div>
+          <p id="aromeDataAge">Âge des données : —</p>
+          <p id="aromeRun"></p>
+          <button id="aromeRefresh" type="button" disabled>Mettre à jour le GRIB</button>
+          <section id="aromeDownloadPanel" aria-label="Sélection des prévisions AROME">
+            <h3>Prévisions AROME à télécharger</h3>
+            <button id="aromeLoadPeriods" type="button">Charger les périodes disponibles</button>
+            <div id="aromeDownloadOptions" hidden>
+              <p id="aromeDownloadModel"></p>
+              <div id="aromePeriodList"></div>
+              <p id="aromeSelectionSummary" aria-live="polite">Aucune période chargée.</p>
+              <p id="aromeDownloadOptionsStatus" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+          <label for="aromeTime">Échéance</label>
+          <input id="aromeTime" type="range" min="0" max="0" value="0" step="1" disabled>
+          <output id="aromeTimeLabel" for="aromeTime">—</output>
+          <label for="aromePressure">Niveau AROME (hPa)</label>
+          <input id="aromePressure" type="range" min="0" max="23" value="19" step="1">
+          <output id="aromePressureLabel" for="aromePressure">850 hPa</output>
+          <button id="aromeCenter" type="button">Recentrer sur la navigation</button>
+          <p id="aromeStatus" role="status" aria-live="polite"></p>
+          <p>Barbules : demi-trait 5 kt · trait 10 kt · fanion 50 kt. La hampe indique la provenance du vent.</p>
+          <div class="aromeLegend" aria-hidden="true"></div>
+          <p>0 → 60+ kt · Valeurs natives, sans interpolation. Visualisation uniquement.</p>
+        </section>
+        <div id="tafMetarControls">
         <h3>Vent</h3>
         <label for="windDirection">Direction (vient de)</label>
         <div class="inputUnit">
@@ -256,6 +303,7 @@
         </div>
         <p id="windError" role="status"></p>
         <p>Vent météorologique exprimé par sa direction de provenance.</p>
+        </div>
       </section>
       <section id="notamPanel" class="domainPanel" data-domain-panel="notam" hidden>
         <h2>NOTAM</h2>
@@ -376,6 +424,14 @@
         <div id="supAipContent"></div>
       </section>
       <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg></div>
+      <section id="aromeView" aria-label="Carte des vents AROME" hidden>
+        <div class="aromeMapToolbar"><button id="aromeZoomOut" aria-label="Réduire la carte AROME">−</button><button id="aromeZoomIn" aria-label="Agrandir la carte AROME">+</button><span id="aromeMapCaption">AROME</span></div>
+        <div id="aromeMapViewport" tabindex="0" aria-label="Carte AROME : glisser pour déplacer, molette pour zoomer">
+          <div id="aromeMap"><div id="aromeTiles"></div><svg id="aromeRoute" xmlns="http://www.w3.org/2000/svg" aria-label="Route actuelle"></svg><svg id="aromeBarbs" xmlns="http://www.w3.org/2000/svg" aria-label="Vents du modèle"></svg></div>
+        </div>
+        <p id="aromeMapStatus" role="status"></p>
+        <p id="aromeInspection" role="status">Survolez ou sélectionnez une barbule pour lire le vent.</p>
+      </section>
       <section id="weatherView" aria-label="Météo sur la route" hidden>
         <header class="weatherViewHeader"><div><h1>Météo sur la route</h1><p>METAR et TAF des aérodromes proches de la route.</p></div></header>
         <div id="weatherStatus" role="status" aria-live="polite"></div>

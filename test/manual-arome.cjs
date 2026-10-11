@@ -1,0 +1,76 @@
+// Explicit local regression fixture only; never used by production discovery/cache.
+// Requires bundled wgrib2 + Chromium. Writes artifacts under the OS temp directory.
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {createServer}=require('../server.js');
+const {extractWind,validateGrib}=require('../js/server/arome-provider.cjs');
+const {routeBounds,PRESSURE_LEVELS}=require('../js/arome.mjs');
+const {parseCalibration,pdfToGeographic}=require('../js/geography.mjs');
+(async()=>{
+    const root=path.resolve(__dirname,'..'),output=await fs.mkdtemp(path.join(os.tmpdir(),'lolonavlog-arome-'));
+    const saved=JSON.parse(await fs.readFile(path.join(root,'nav/saved-routes/Bezier-Candi.json'),'utf8'));
+    const {transform}=parseCalibration(JSON.parse(await fs.readFile(path.join(root,'maps/marseille-2026.calibration.json'),'utf8')));
+    const route=saved.waypoints.map(w=>{const g=pdfToGeographic(transform,w.x,w.y);return {lat:g.latitude,lon:g.longitude};});
+    const runTime='2026-10-08T12:00:00Z',bounds=routeBounds(route),source=path.join(root,'runtime/arome/arome-ip1-00H06H.grib2');
+    const structure=await validateGrib(source);assert.equal(structure.count,840);
+    const data=await extractWind(root,source,{runTime,forecastHour:3,pressureHpa:850,bounds},output);
+    assert.ok(data.points.length>20);assert.ok(data.points.every(p=>p.lat>=bounds.south&&p.lat<=bounds.north&&p.lon>=bounds.west&&p.lon<=bounds.east));
+    await fs.writeFile(path.join(output,'wind.json'),JSON.stringify(data));
+    console.log(JSON.stringify({stage:'real GRIB extraction',fields:structure.count,bytes:structure.size,points:data.points.length,sample:data.points[0],output}));
+    const server=createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    let browser;
+    try{
+        browser=await chromium.launch({executablePath:path.join(root,'runtime/chromium/chrome-win64/chrome.exe'),headless:true});
+        const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],posts=[];
+        page.setDefaultTimeout(60000);
+        page.on('pageerror',e=>{errors.push(e.message);console.log('Browser error: '+e.message);});
+        await page.route('**/api/arome/download-options?**',r=>r.fulfill({json:{runTime,groups:[{name:'00H06H',hours:[0,1,2,3,4,5,6],bytes:515251298}]}}));
+        await page.route('**/api/arome/update',r=>r.fulfill({status:202,json:{jobId:'arome-manual-update'}}));
+        await page.route('**/api/arome/jobs/arome-manual-update',r=>r.fulfill({json:{state:'error',error:{code:'PUBLIC_SOURCE_FAILED',message:'Météo-France inaccessible pendant le test local.'}}}));
+        await page.route('**/api/weather?**',r=>r.fulfill({json:{stations:[]}}));
+        await page.route('**/api/routes/Arome-fixture.json',r=>r.fulfill({json:saved}));
+        const origin=`http://127.0.0.1:${server.address().port}`;
+        await page.goto(origin);await page.waitForFunction(()=>document.getElementById('status').textContent.includes('prête'),{},{timeout:120000});
+        console.log('Browser map ready');
+        await page.locator('[data-domain="meteo"]').click();assert.equal(await page.locator('#weatherView').isVisible(),true);
+        await page.locator('#aromeSubtab').click();await page.waitForFunction(()=>document.getElementById('aromeStatus').textContent.includes('route'));
+        console.log('No-route message passed');
+        await page.locator('[data-domain="route"]').click();
+        await page.evaluate(()=>{savedRoutes.add(new Option('Fixture AROME','Arome-fixture.json'));savedRoutes.value='Arome-fixture.json';loadRoute.click();});
+        await page.waitForFunction(()=>!document.getElementById('loadRoute').disabled&&document.getElementById('status').textContent.includes('chargée'));
+        const snapshot=()=>page.evaluate(()=>({zoom:zoomIndicator.textContent,left:viewer.scrollLeft,top:viewer.scrollTop,overlay:waypointOverlay.innerHTML,
+            wind:[windDirection.value,windSpeed.value],waypoints:waypointList.textContent,filters:[...document.querySelectorAll('#pdfDisplayFilters input')].map(e=>[e.id,e.checked])}));
+        const before=await snapshot();
+        console.log('Loaded route');
+        await page.locator('[data-domain="meteo"]').click();
+        await page.waitForFunction(()=>document.getElementById('aromeStatus').textContent.includes('points natifs disponibles'),{},{timeout:120000});
+        assert.ok(await page.locator('#aromeBarbs > g').count()>10);
+        assert.equal(await page.locator('#aromeTimeLabel').textContent(),'H+3 · 08 OCT 2026 15:00 UTC');
+        assert.match(await page.locator('#aromePressureLabel').textContent(),/^850 hPa/);
+        assert.equal(await page.locator('#aromeRun').textContent(),'AROME — Run 08 OCT 2026 12:00 UTC · Source locale');
+        assert.match(await page.locator('#aromeDataAge').textContent(),/^Âge des données : \d+ (?:min|h|j(?: \d+ h)?)$/);
+        assert.equal(await page.locator('#aromeMapCaption').textContent(),'850 hPa · H+3 · 08 OCT 2026 15:00 UTC');
+        const rendered=await page.locator('#aromeBarbs > g').count();console.log(JSON.stringify({localSource:source,forecastHour:3,pressureHpa:850,points:data.points.length,visibleBarbs:rendered}));
+        await page.waitForFunction(()=>document.querySelectorAll('#aromeTiles canvas').length>0);
+        await page.locator('#aromeBarbs > g').first().hover();assert.match(await page.locator('#aromeInspection').textContent(),/Vent : \d{3}° \/ \d+ kt/);assert.match(await page.locator('#aromeInspection').textContent(),/850 hPa.*H\+3/);assert.match(await page.locator('#aromeInspection').textContent(),/Validité : 08 OCT 2026 15:00 UTC/);
+        const mapPosition=()=>page.evaluate(()=>({left:aromeMapViewport.scrollLeft,top:aromeMapViewport.scrollTop,width:aromeMap.style.width}));
+        const centered=await mapPosition();await page.locator('#aromeZoomIn').click();assert.notEqual((await mapPosition()).width,centered.width);
+        const rect=await page.locator('#aromeMapViewport').boundingBox(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+        const prePan=await mapPosition();await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-90,y-70,{steps:8});await page.mouse.up();
+        assert.ok((await mapPosition()).left>prePan.left);
+        await page.locator('#aromeCenter').click();const recentered=await mapPosition();
+        assert.equal(recentered.width,centered.width);assert.ok(Math.abs(recentered.left-centered.left)<=1&&Math.abs(recentered.top-centered.top)<=1,JSON.stringify({centered,recentered}));
+        await page.locator('#aromeLoadPeriods').click();await page.waitForFunction(()=>document.querySelectorAll('#aromePeriodList input[type="checkbox"]').length===1);
+        await page.locator('#aromePeriodList input[type="checkbox"]').check();await page.locator('#aromeRefresh').click();
+        await page.waitForFunction(()=>/authentification manuelle|authentification Météo-France impossible|Météo-France.*(?:impossible|échoué|nécessaire|refus|inaccessible)|profil Chromium|MFA|GRIB mis à jour|jeton AROME/i.test(document.getElementById('aromeStatus').textContent),{},{timeout:180000});
+        assert.equal((await fs.stat(source)).size,structure.size,'failed explicit update preserved the local GRIB');
+        await page.locator('#tafMetarSubtab').click();await page.locator('#aromeSubtab').click();
+        await page.waitForFunction(()=>document.getElementById('aromeStatus').textContent.includes('points natifs disponibles'),{},{timeout:120000});
+        await page.waitForFunction(()=>document.getElementById('aromeMapViewport').getAttribute('aria-busy')==='false',{},{timeout:120000});
+        await page.screenshot({path:path.join(output,'arome.png')});
+        await page.locator('#tafMetarSubtab').click();assert.equal(await page.locator('#weatherView').isVisible(),true);assert.equal(await page.locator('#aromeView').isVisible(),false);
+        await page.locator('[data-domain="route"]').click();await page.waitForTimeout(200);assert.deepEqual(await snapshot(),before);
+        for(const url of ['/runtime/arome/arome-ip1-00H06H.grib2','/js/server/arome-provider.cjs'])assert.equal((await page.request.get(origin+url)).status(),404);
+        assert.deepEqual(errors,[]);console.log(JSON.stringify({output,browser:'passed',routeAndNavigationPreserved:true,errors}));
+    }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(error=>{console.error(error);process.exitCode=1;});

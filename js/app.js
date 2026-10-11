@@ -6,8 +6,12 @@ import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
+import { installAromeView } from "./arome-view.mjs";
 
-import { parseCalibration, degreesMinutesToDecimal, formatCoordinate,
+let weatherSubmode = "tafMetar";
+let aromeController = null;
+
+import { parseCalibration, pdfToGeographic, degreesMinutesToDecimal, formatCoordinate,
     formatTrueBearing, updateWaypointGeography } from "./geography.mjs";
 import { isValidFuelConsumption, formatFuelLiters, updateFuelConsumptionFromTimes,
     buildNavigationSheetWithUnits, distanceFromNM, speedFromKt, speedToKt,
@@ -497,6 +501,7 @@ function weatherOrderKey(locations) {
     return locations.map(a => `${a.identifier}:${a.isDeparture ? "S" : a.isDestination ? "D" : a.routeEndpoint ? "E" : "R"}`).join(",");
 }
 function setWeatherMode(active) {
+    const aromeActive = active && typeof weatherSubmode !== "undefined" && weatherSubmode === "arome";
     const map = document.getElementById("mapContainer"), weather = document.getElementById("weatherView");
     const refresh = document.getElementById("weatherRefresh");
     const calculations = document.getElementById("calculationsView");
@@ -512,12 +517,22 @@ function setWeatherMode(active) {
     if (documentActive && !map.hidden && !preservedMapScroll) preservedMapScroll = { left: viewer.scrollLeft, top: viewer.scrollTop };
     map.hidden = documentActive;
     weather.hidden = !active;
+    if (aromeActive) weather.hidden = true;
+    const aromeView = document.getElementById("aromeView");
+    if (aromeView) aromeView.hidden = !aromeActive;
+    viewer.classList?.toggle("aromeActive", aromeActive);
+    for (const id of ["zoomIn", "zoomOut", "zoomReset", "centerRoute", "zoomIndicator"]) {
+        const control = document.getElementById(id);
+        if (control) control.hidden = aromeActive;
+    }
+    if (typeof aromeController !== "undefined") aromeController?.setActive(aromeActive);
     calculations.hidden = !worksheetActive;
     if (notam) notam.hidden = !(notamActive && notamViewMode === "notam");
     const supAip = document.getElementById("supAipView");
     if (supAip) supAip.hidden = !(notamActive && notamViewMode === "supAip");
     document.getElementById("printComposerView").hidden = !printActive;
     refresh.hidden = !active;
+    if (aromeActive) refresh.hidden = true;
     if (notamRefresh) notamRefresh.hidden = !notamActive;
     if (!documentActive && preservedMapScroll) {
         const position = preservedMapScroll;
@@ -531,7 +546,7 @@ function setWeatherMode(active) {
     }
     if (documentActive) document.getElementById("mapContextMenu").hidden = true;
     if (worksheetActive && currentCalculationModel) renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
-    if (active) loadRouteWeather(false).catch(() => {});
+    if (active && !aromeActive) loadRouteWeather(false).catch(() => {});
     if (notamActive && notamViewMode === "notam" && (!notamResult || notamResultStale) && typeof loadNotam === "function") loadNotam(false).catch(() => {});
 }
 function routeWeatherLocations() {
@@ -653,6 +668,34 @@ for (const [domain, button] of Object.entries(domainButtons)) {
         setWeatherMode(domain === "meteo");
         if (domain === "imprimer" && printComposer) printComposer.enter();
     });
+}
+
+if (typeof installAromeView === "function") {
+    aromeController = installAromeView({
+        getRoute: () => getEffectiveWaypoints().map(wp => {
+            const geo = pdfToGeographic(geographicTransform, wp.x, wp.y);
+            return { x: wp.x, y: wp.y, lat: geo?.latitude ?? null, lon: geo?.longitude ?? null };
+        }),
+        ready: async () => { await mapLoadPromise; await initializePdfRendering(); },
+        getMapContext: () => {
+            const state = createDetailedPdfFilterState(pdfOperatorAnalysis);
+            state.masters = { images: true, vectors: false, text: false, other: false };
+            return { page: pdfPage, transform: geographicTransform,
+                operationsFilter: createDetailedPdfOperationsFilter(pdfOperatorAnalysis, state) };
+        }
+    });
+    for (const [id, mode] of [["tafMetarSubtab", "tafMetar"], ["aromeSubtab", "arome"]]) {
+        document.getElementById(id).addEventListener("click", () => {
+            weatherSubmode = mode;
+            for (const [buttonId, selected] of [["tafMetarSubtab", mode === "tafMetar"], ["aromeSubtab", mode === "arome"]]) {
+                const button = document.getElementById(buttonId);
+                button.classList.toggle("selected", selected); button.setAttribute("aria-pressed", String(selected));
+            }
+            document.getElementById("aromeControls").hidden = mode !== "arome";
+            document.getElementById("tafMetarControls").hidden = mode !== "tafMetar";
+            setWeatherMode(selectedSidebarDomain === "meteo");
+        });
+    }
 }
 
 const calibrateBtn =
@@ -1975,7 +2018,9 @@ function calculateNavigation() {
     passengerDisplay.textContent = availableWeightKg === null ? "" :
         `Poids disponible passagers : ${formatAvailablePassengerWeightKg(availableWeightKg)}`;
     passengerDisplay.className = availableWeightKg !== null && availableWeightKg < 0 ? "danger" : "";
-    if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "meteo" && siaModel) {
+    if (typeof aromeController !== "undefined") aromeController?.routeChanged();
+    if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "meteo" && siaModel &&
+        (typeof weatherSubmode === "undefined" || weatherSubmode === "tafMetar")) {
         const weatherLocations = routeWeatherLocations();
         const weatherKey = weatherLocations.map(a => a.identifier).sort().join(",");
         if (weatherKey !== weatherLastRouteKey) loadRouteWeather(false).catch(() => {});
