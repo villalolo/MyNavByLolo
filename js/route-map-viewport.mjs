@@ -1,0 +1,83 @@
+import { pdfToGeographic } from "./geography.mjs";
+import { geographicToMap } from "./arome.mjs";
+
+const METERS_PER_DEGREE = 111195;
+const MERCATOR_METERS_AT_EQUATOR = 156543.03392;
+
+function metersPerPdfUnit(transform, latitude) {
+    if (!transform || !Number.isFinite(latitude)) return null;
+    const cos = Math.cos(latitude * Math.PI / 180);
+    const dLatX = transform.north[0] / transform.scale, dLatY = transform.north[1] / transform.scale;
+    const dLonX = transform.east[0] / (transform.scale * transform.cosLatitude);
+    const dLonY = transform.east[1] / (transform.scale * transform.cosLatitude);
+    const value = (Math.hypot(dLatX, cos * dLonX) + Math.hypot(dLatY, cos * dLonY)) * METERS_PER_DEGREE / 2;
+    return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function validPdfCenter(transform, center, pageWidth, pageHeight) {
+    const point = center && geographicToMap(transform, center.latitude, center.longitude);
+    if (!point || point.x < 0 || point.y < 0 || point.x > pageWidth || point.y > pageHeight) return null;
+    const roundTrip = pdfToGeographic(transform, point.x, point.y);
+    if (!roundTrip || roundTrip.extrapolated || Math.abs(roundTrip.latitude - center.latitude) > 1e-5 ||
+        Math.abs(roundTrip.longitude - center.longitude) > 1e-5) return null;
+    return point;
+}
+
+function viewportCoverageIsCalibrated(transform, left, top, width, height, zoom) {
+    return [[left, top], [left + width, top], [left, top + height], [left + width, top + height]]
+        .every(([x, y]) => {
+            const point = pdfToGeographic(transform, x / zoom, y / zoom);
+            return point && !point.extrapolated;
+        });
+}
+
+export function readPdfGeographicViewport({ transform, scrollLeft, scrollTop, width, height, zoom,
+    pageWidth, pageHeight }) {
+    if (!transform || ![scrollLeft, scrollTop, width, height, zoom, pageWidth, pageHeight].every(Number.isFinite) ||
+        width <= 0 || height <= 0 || zoom <= 0) return { ok: false, reason: "invalid-pdf-viewport" };
+    const pdfCenter = { x: (scrollLeft + width / 2) / zoom, y: (scrollTop + height / 2) / zoom };
+    if (pdfCenter.x < 0 || pdfCenter.y < 0 || pdfCenter.x > pageWidth || pdfCenter.y > pageHeight)
+        return { ok: false, reason: "pdf-page-boundary" };
+    const center = pdfToGeographic(transform, pdfCenter.x, pdfCenter.y);
+    if (!center || center.extrapolated) return { ok: false, reason: "outside-calibration" };
+    const meters = metersPerPdfUnit(transform, center.latitude);
+    if (!meters) return { ok: false, reason: "invalid-calibration-scale" };
+    return { ok: true, center: { latitude: center.latitude, longitude: center.longitude }, pdfCenter,
+        pdfZoom: zoom, metersPerPixel: meters / zoom,
+        coverageCalibrated: viewportCoverageIsCalibrated(transform, scrollLeft, scrollTop, width, height, zoom) };
+}
+
+export function geographicZoomForPdfViewport(transform, center, pdfZoom, minZoom = 6, maxZoom = 19) {
+    const meters = metersPerPdfUnit(transform, center?.latitude);
+    if (!meters || !Number.isFinite(pdfZoom) || pdfZoom <= 0) return null;
+    const cos = Math.cos(center.latitude * Math.PI / 180);
+    const value = Math.log2(MERCATOR_METERS_AT_EQUATOR * cos * pdfZoom / meters);
+    return Number.isFinite(value) ? Math.max(minZoom, Math.min(maxZoom, value)) : null;
+}
+
+export function fitPdfViewportToGeographicView({ transform, center, satelliteZoom, width, height,
+    pageWidth, pageHeight, minZoom = 0.5, maxZoom = 5 }) {
+    if (![width, height, pageWidth, pageHeight, satelliteZoom, minZoom, maxZoom].every(Number.isFinite) ||
+        width <= 0 || height <= 0 || pageWidth <= 0 || pageHeight <= 0 || minZoom <= 0 || maxZoom < minZoom)
+        return { ok: false, reason: "invalid-viewport-dimensions" };
+    const pdfCenter = validPdfCenter(transform, center, pageWidth, pageHeight);
+    if (!pdfCenter) return { ok: false, reason: "outside-calibration" };
+    const meters = metersPerPdfUnit(transform, center.latitude);
+    if (!meters) return { ok: false, reason: "invalid-calibration-scale" };
+    const cos = Math.cos(center.latitude * Math.PI / 180);
+    const desiredZoom = meters * 2 ** satelliteZoom / (MERCATOR_METERS_AT_EQUATOR * cos);
+    if (!Number.isFinite(desiredZoom) || desiredZoom <= 0) return { ok: false, reason: "invalid-satellite-scale" };
+    const zoom = Math.max(minZoom, Math.min(maxZoom, desiredZoom));
+    const mapWidth = pageWidth * zoom, mapHeight = pageHeight * zoom;
+    const left = Math.max(0, Math.min(Math.max(0, mapWidth - width), pdfCenter.x * zoom - width / 2));
+    const top = Math.max(0, Math.min(Math.max(0, mapHeight - height), pdfCenter.y * zoom - height / 2));
+    const actualCenter = pdfToGeographic(transform, (left + width / 2) / zoom, (top + height / 2) / zoom);
+    if (!actualCenter || actualCenter.extrapolated ||
+        Math.abs(actualCenter.latitude - center.latitude) > 1e-5 ||
+        Math.abs(actualCenter.longitude - center.longitude) > 1e-5)
+        return { ok: false, reason: "pdf-page-boundary" };
+    return { ok: true, centerPdf: pdfCenter, zoom, left, top,
+        metersPerPixel: meters / zoom,
+        coverageCalibrated: viewportCoverageIsCalibrated(transform, left, top, width, height, zoom),
+        scaleLimited: Math.abs(zoom - desiredZoom) > 1e-9 };
+}

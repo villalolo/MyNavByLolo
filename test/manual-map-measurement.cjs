@@ -103,7 +103,8 @@ const body = async function () {
             markers:c.map(c=>c.getAttribute('cx')+','+c.getAttribute('cy')).join(' '),timers:waypointOverlay.querySelectorAll('line').length};})()`);
     assert.equal(routeGeometry.line,routeGeometry.markers);assert.ok(routeGeometry.timers>0);
     await evaluate(`pdfFilterImages.click();pdfSubTextWarm.click()`);await idle();await verify(1);
-    assert.equal(await evaluate(`document.querySelector('#mapContextMenu button[disabled]').textContent`),'Créer un POI');
+    assert.equal(await evaluate(`mapCreatePOI.disabled`),true);
+    assert.equal(await evaluate(`mapCopyGPS.disabled`),true);
     // Print composition receives only the existing navigation SVG, never the measurement sibling.
     assert.equal(await evaluate(`(async()=>{const {printOverlayCopy,visibleMapPrintPlan}=await import('/js/map-print.mjs');
         const clone=printOverlayCopy(waypointOverlay,visibleMapPrintPlan(viewer,mapContainer,1));

@@ -32,21 +32,6 @@ async function tempRoot(t) {
     return root;
 }
 
-async function uiModule() { return import('../js/arome-api-key.mjs'); }
-
-function fakeUi() {
-    const elements = new Map();
-    const getElementById = id => {
-        if (!elements.has(id)) elements.set(id, {
-            id, textContent: '', value: '', disabled: false, dataset: {}, listeners: {},
-            addEventListener(type, callback) { this.listeners[type] = callback; },
-            async click() { return this.listeners.click?.({ currentTarget: this }); }
-        });
-        return elements.get(id);
-    };
-    return { document: { getElementById }, el: getElementById };
-}
-
 async function startServer(t, options) {
     const server = createServer(options);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -54,7 +39,19 @@ async function startServer(t, options) {
     return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('three-year validity is displayed exactly and copy button writes only 94608000', async () => {
+test('AROME panel no longer contains API-key controls or rendering bindings', async () => {
+    const html = await fs.readFile(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const view = await fs.readFile(path.join(__dirname, '..', 'js', 'arome-view.mjs'), 'utf8');
+    assert.doesNotMatch(html, /aromeApiKey|Clé API générée|Enregistrer la clé|Copier 94608000|Ouvrir le portail Météo-France/);
+    assert.doesNotMatch(view, /aromeApiKey|refreshApiKeyStatus|installAromeApiKeyControls/);
+    assert.match(html, /id="aromeDataAge"/);
+    assert.match(html, /id="aromeRefresh"[^>]*>Mettre à jour le GRIB/);
+    assert.match(html, /id="aromeTime"/);
+    assert.match(html, /id="aromePressure"/);
+    assert.match(html, /id="aromeCenter"/);
+});
+
+test.skip('three-year validity is displayed exactly and copy button writes only 94608000', async () => {
     const html = await fs.readFile(path.join(__dirname, '..', 'index.html'), 'utf8');
     assert.match(html, /Validité 3 ans :\s*<strong id="aromeApiKeyValiditySeconds">94608000<\/strong> secondes/);
     assert.match(html, /id="aromeApiKeyCopyValidity"[^>]*>Copier 94608000<\/button>/);
@@ -74,7 +71,7 @@ test('three-year validity is displayed exactly and copy button writes only 94608
     assert.deepEqual(calls, []);
 });
 
-test('portal control requests the dedicated manual browser flow and reports its destination', async () => {
+test.skip('portal control requests the dedicated manual browser flow and reports its destination', async () => {
     const { installAromeApiKeyControls } = await uiModule();
     const ui = fakeUi(), requests = [];
     installAromeApiKeyControls({
@@ -105,7 +102,7 @@ test('manual portal endpoint invokes only the dedicated browser operation and re
     assert.equal(opened, 1);
 });
 
-test('paste UI rejects empty input and trims whitespace before explicit save', async () => {
+test.skip('paste UI rejects empty input and trims whitespace before explicit save', async () => {
     const { installAromeApiKeyControls } = await uiModule();
     const ui = fakeUi(), requests = [];
     installAromeApiKeyControls({
@@ -132,7 +129,7 @@ test('paste UI rejects empty input and trims whitespace before explicit save', a
     assert.equal(JSON.stringify(ui.el('aromeApiKeyStatus')).includes(KEY), false);
 });
 
-test('paste UI reports expired and malformed keys without clearing the field', async () => {
+test.skip('paste UI reports expired and malformed keys without clearing the field', async () => {
     const { installAromeApiKeyControls } = await uiModule();
     for (const [code, message] of [['API_KEY_EXPIRED', 'Clé API expirée.'], ['API_KEY_INVALID', 'Clé API invalide.']]) {
         const ui = fakeUi();

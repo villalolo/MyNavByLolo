@@ -71,7 +71,7 @@ const check=async function(){
         document.querySelectorAll('#notamView details').forEach(details=>details.open=false);document.querySelector('[data-domain="imprimer"]').click()`);
     await ready();printedNotam=await notamPreview();assert.equal(printedNotam.includes('LFFA-P5678/26'),false);
     assert.equal(await evaluate(`notamCalls`),1);
-    for(const key of ['weather','aircraft','profile:Print-images.json','profile:Print-text.json','calculations']) await toggle(key,true);
+    for(const key of ['weather','aircraft','profile:Print-images.json','profile:Print-text.json','navigationCalculations','fuelEstimate']) await toggle(key,true);
     const ordered=['navlog','weather','notam','aircraft','map','profile:Print-images.json','profile:Print-text.json','calculations'];assert.deepEqual(await docs(),ordered);
     assert.equal(await evaluate(`printCompositionPreview.querySelector('iframe').contentDocument.getElementById('navigationPrintSheet').textContent===document.getElementById('navigationPrintSheet').textContent`),true);
     assert.equal(await evaluate(`printCompositionPreview.querySelector('iframe').contentDocument.getElementById('calculationWorksheet').textContent===document.getElementById('calculationWorksheet').textContent`),true);

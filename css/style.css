@@ -407,6 +407,21 @@ body {
 }
 
 #toolbar #centerRoute { white-space: nowrap; font-size: 14px; }
+#mapBackgroundLabel { color: #ddd; white-space: nowrap; font-size: 13px; flex: 0 0 auto; }
+#aromeMapSelect { max-width: 210px; min-width: 155px; flex: 0 0 auto; }
+#ignCacheStatus { max-width: 230px; color: #f0dc58; font-size: 12px; }
+#ignRefreshVisible { white-space: nowrap; font-size: 13px; }
+#ignOfflinePanel { position:relative; z-index:30; color:#202124; font-size:13px; }
+#ignOfflinePanel > summary { cursor:pointer; white-space:nowrap; color:#fff; }
+.ignOfflineControls { position:absolute; top:calc(100% + 6px); right:0; width:min(390px,calc(100vw - 24px)); max-height:calc(100vh - 90px); overflow:auto; display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; padding:12px; border:1px solid #9aa0a6; border-radius:7px; background:#fff; box-shadow:0 4px 18px #0004; }
+.ignOfflineControls > small,.ignOfflineControls > button,.ignOfflineControls > #ignOfflineEstimateResult,.ignOfflineProgress,.ignOfflineActions { grid-column:1/-1; }
+.ignOfflineControls small { color:#555; }
+.ignOfflineControls button { padding:5px 9px; }
+#ignOfflineEstimateResult { line-height:1.45; }
+.ignOfflineProgress { display:grid; gap:4px; }
+.ignOfflineProgress progress { width:100%; }
+.ignOfflineProgress span { font-size:12px; line-height:1.4; }
+.ignOfflineActions { display:flex; gap:8px; justify-content:flex-end; }
 
 #mapContainer {
     cursor: grab;
@@ -419,6 +434,16 @@ body {
     margin: 0;
     background: white;
 }
+#viewer.satelliteActive { position: relative; overflow: hidden; }
+#routeSatelliteMap { position: absolute; inset: 0; overflow: hidden; background: #d7dce0; }
+#routeSatelliteMap[hidden], #aromeSatelliteMap[hidden] { display:none !important; }
+#routeSatelliteSurface, #aromeSatelliteSurface { position:absolute; inset:0; overflow:hidden; }
+#routeSatelliteOverlay { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+#routeSatelliteOverlay path { fill:none; stroke:#7c351d; stroke-width:5; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
+#routeSatelliteOverlay .satelliteRouteHighlight { stroke:#ffe0a6; stroke-width:2; }
+#routeSatelliteOverlay circle { fill:#f34132; stroke:white; stroke-width:2; vector-effect:non-scaling-stroke; }
+#routeSatelliteOverlay text { fill:#fff; stroke:#222; stroke-width:3; paint-order:stroke; font: bold 14px Arial,sans-serif; }
+.ignAttribution { position:absolute; right:6px; bottom:5px; z-index:3; max-width:calc(100% - 12px); padding:3px 6px; border-radius:3px; background:rgba(255,255,255,.88); color:#202124; font:11px Arial,sans-serif; pointer-events:none; }
 
 #weatherView {
     box-sizing: border-box;
@@ -472,6 +497,7 @@ body {
 }
 #mapContextMenu button { display: block; width: 100%; text-align: left; margin: 0; }
 #mapContextMenu button + button { margin-top: 4px; }
+#mapContextMenuStatus { max-width: 260px; margin: 5px 2px 2px; color: var(--text-muted); font-size: .78rem; line-height: 1.3; }
 
 
 /* SVG layer exactly over PDF */

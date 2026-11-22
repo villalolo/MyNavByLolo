@@ -208,8 +208,6 @@ async function runWgrib(root, args) {
 }
 async function decodeCsv(file, {bounds, pressureHpa, runTime, forecastHour}) {
     const points = new Map();
-    // Retain native grid nodes on a globally anchored stride; no averaging/interpolation.
-    const stride = Math.max(1, Math.ceil(Math.sqrt((bounds.east-bounds.west)*(bounds.north-bounds.south)/(.025*.025*10000))));
     const lines = readline.createInterface({ input: fs.createReadStream(file), crlfDelay:Infinity });
     const valid = Date.parse(runTime) + forecastHour * 3600000;
     for await (const line of lines) {
@@ -219,14 +217,13 @@ async function decodeCsv(file, {bounds, pressureHpa, runTime, forecastHour}) {
         const lon = ((Number(m[5])+540)%360)-180, lat = Number(m[6]), value = Number(m[7]);
         if (![lon,lat,value].every(Number.isFinite) || Math.abs(value)>1e10) continue;
         if(lon < bounds.west-1e-7 || lon > bounds.east+1e-7 || lat < bounds.south-1e-7 || lat > bounds.north+1e-7) continue;
-        if (Math.round((lon+180)/.025)%stride || Math.round((lat+90)/.025)%stride) continue;
         const key = `${lat},${lon}`, p = points.get(key) || {lat,lon};
         p[m[3] === 'UGRD' ? 'uMs':'vMs'] = value; points.set(key,p);
     }
     const result = [...points.values()].filter(p => Number.isFinite(p.uMs) && Number.isFinite(p.vMs))
         .map(p => ({...p,...windFromUV(p.uMs,p.vMs)})).sort((a,b)=>a.lat-b.lat || a.lon-b.lon);
     if (!result.length) fail('EXTRACTION_EMPTY','Aucun vent exploitable dans cette zone au niveau demandé.');
-    return { points:result, sampleStride:stride };
+    return { points:result };
 }
 async function extractWind(root, source, request, workDirectory, runner = runWgrib) {
     await fsp.mkdir(workDirectory,{recursive:true});
@@ -252,11 +249,32 @@ async function extractWind(root, source, request, workDirectory, runner = runWgr
         return {runTime,validTime:new Date(Date.parse(runTime)+forecastHour*3600000).toISOString(),forecastHour,pressureHpa,bounds:b,...decoded};
     } finally { await fsp.rm(directory,{recursive:true,force:true}); }
 }
-function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, renameImpl = fsp.rename} = {}) {
+function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, renameImpl = fsp.rename, unlinkImpl = fsp.unlink, now = Date.now} = {}) {
     const cache = path.join(root,'runtime','arome','cache'), jobs = new Map();
     const fallback = path.join(root,'runtime','arome','arome-ip1-00H06H.grib2');
     const activeRunFile = path.join(root,ACTIVE_RUN_PATH);
-    let catalog = null, catalogPending = null, publicCatalog = null, publicCatalogPending = null, queue = Promise.resolve(), sources = new Map();
+    let catalog = null, catalogPending = null, publicCatalog = null, publicCatalogPending = null, queue = Promise.resolve(), sources = new Map(), cleanupPending = null;
+    const HOUR_MS = 3600000, EXPIRY_GRACE_MS = 3 * HOUR_MS, CLEANUP_INTERVAL_MS = HOUR_MS;
+    const utcHour = value => Math.floor(value / HOUR_MS) * HOUR_MS;
+    const expiryForGroup = (runTime, name) => {
+        const group = PUBLIC_GROUP_BY_NAME.get(name), runMs = Date.parse(runTime);
+        return group && Number.isFinite(runMs) ? runMs + group.lastHour * HOUR_MS + EXPIRY_GRACE_MS : NaN;
+    };
+    function parseManagedRunDirectory(name) {
+        const match = /^(\d{17})-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(name);
+        if (!match) return null;
+        const stamp = match[1];
+        const runTime = `${stamp.slice(0,4)}-${stamp.slice(4,6)}-${stamp.slice(6,8)}T${stamp.slice(8,10)}:${stamp.slice(10,12)}:${stamp.slice(12,14)}.${stamp.slice(14)}Z`;
+        return Number.isFinite(Date.parse(runTime)) ? new Date(runTime).toISOString() : null;
+    }
+    async function atomicWriteManifest(value) {
+        const temp = `${activeRunFile}.${randomUUID()}.tmp`;
+        try {
+            await fsp.mkdir(path.dirname(activeRunFile), {recursive:true});
+            await fsp.writeFile(temp, JSON.stringify(value), {flag:'wx'});
+            await renameImpl(temp, activeRunFile);
+        } finally { await fsp.rm(temp, {force:true}); }
+    }
     async function fetchPublic(url, {headers={}, timeoutMs=30000, attempts=3}={}) {
         let lastError = null;
         for (let attempt=0;attempt<attempts;attempt++) {
@@ -279,7 +297,7 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
         fail('PUBLIC_SOURCE_FAILED','La source publique AROME est indisponible.');
     }
     async function fetchPublicCatalog(force=false) {
-        if (publicCatalog && !force && Date.now()-publicCatalog.at<300000) return publicCatalog.value;
+        if (publicCatalog && !force && now()-publicCatalog.at<300000) return publicCatalog.value;
         if (publicCatalogPending) return publicCatalogPending;
         publicCatalogPending=(async()=>{
             const response=await fetchPublic(PUBLIC_CATALOG_URL,{headers:{Accept:'application/json'}});
@@ -288,7 +306,7 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
             const run=latestPublicRun(dataset);
             if (!run) fail('PUBLIC_RUN_INCOMPLETE','Aucun groupe AROME IP1 disponible dans le catalogue public.');
             const value={...run,model:'AROME',grid:'0.025',package:'IP1',forecastHours:forecastHoursForGroups(run.groups),pressureLevels:PRESSURE_LEVELS};
-            publicCatalog={at:Date.now(),value}; return value;
+            publicCatalog={at:now(),value}; return value;
         })().finally(()=>{publicCatalogPending=null;});
         return publicCatalogPending;
     }
@@ -302,7 +320,7 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
         } catch { return null; }
     }
     async function discoverLocal(force=false) {
-        if(catalog&&!force&&Date.now()-catalog.at<300000)return catalog.value;
+        if(catalog&&!force&&now()-catalog.at<300000)return catalog.value;
         if(catalogPending)return catalogPending;
         catalogPending=(async()=>{
             const candidates=[];
@@ -323,8 +341,8 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
                         groups.push({name:item.name,hours:Array.from({length:expected.lastHour-expected.firstHour+1},(_,i)=>expected.firstHour+i),file,bytes:stat.size});
                     }
                     const ordered=groups.map(group=>group.name);
-                    const forecastHours=forecastHoursForGroups(groups);
-                    if(groups.length>0&&ordered.every((name,index)=>index===0||PUBLIC_GROUPS.indexOf(name)>PUBLIC_GROUPS.indexOf(ordered[index-1]))) {
+                    const forecastHours=forecastHoursForGroups(groups).filter(hour=>Date.parse(manifest.runTime)+hour*HOUR_MS>=utcHour(now()));
+                    if(groups.length>0&&forecastHours.length>0&&ordered.every((name,index)=>index===0||PUBLIC_GROUPS.indexOf(name)>PUBLIC_GROUPS.indexOf(ordered[index-1]))) {
                         const id=createHash('sha256').update(JSON.stringify([manifest.runTime,groups.map(g=>[g.name,g.bytes])])).digest('hex').slice(0,24);
                         publicSources.push({id,runTime:manifest.runTime,groups,forecastHours,pressureLevels:PRESSURE_LEVELS,
                             label:'public',bytes:groups.reduce((n,g)=>n+g.bytes,0)});
@@ -336,21 +354,186 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
                 try {const meta=JSON.parse(await fsp.readFile(file+'.json','utf8'));if(meta.bytes===(await fsp.stat(file)).size)candidates.push(file);}catch{}
             }} catch {}
             const available=[];
-            for(const file of candidates){const item=await inspectLocal(file,'cache');if(item)available.push(item);}
-            const local=await inspectLocal(fallback,'locale');if(local)available.push(local);
+            for(const file of candidates){const item=await inspectLocal(file,'cache');if(item){item.forecastHours=item.forecastHours.filter(hour=>Date.parse(item.runTime)+hour*HOUR_MS>=utcHour(now()));if(item.forecastHours.length)available.push(item);}}
+            const local=await inspectLocal(fallback,'locale');if(local){local.forecastHours=local.forecastHours.filter(hour=>Date.parse(local.runTime)+hour*HOUR_MS>=utcHour(now()));if(local.forecastHours.length)available.push(local);}
             const cached=available.filter(s=>s.label==='cache').sort((a,b)=>Date.parse(b.runTime)-Date.parse(a.runTime));
             const source=publicSources[0]||cached[0]||available.find(s=>s.label==='locale');
             if(!source)fail('LOCAL_GRIB_MISSING','Aucun GRIB AROME local valide. Utilisez « Mettre à jour le GRIB ».',503);
             sources=new Map([...available,...publicSources].map(s=>[s.id,s]));
             const value={model:'AROME',grid:'0.025',package:'IP1',runTime:source.runTime,forecastHours:source.forecastHours,
                 pressureLevels:source.pressureLevels,sourceId:source.id,sourceLabel:source.label,sourceBytes:source.bytes,local:true};
-            catalog={at:Date.now(),value};return value;
+            catalog={at:now(),value};return value;
         })().finally(()=>{catalogPending=null;});
         return catalogPending;
     }
-    async function discoverRemote(force = false) { return fetchPublicCatalog(force); }
-    async function discover(force=false) { return discoverLocal(force); }
-    async function downloadGroup(run, group, destination, progress, fileIndex, overallBefore) {
+    async function groupStatus(runTime, group) {
+        if (expiryForGroup(runTime, group.name) <= now()) return 'expired';
+        let exists = false;
+        const publicRoot = path.join(root, PUBLIC_RUN_ROOT);
+        try {
+            const entries = await fsp.readdir(publicRoot, {withFileTypes:true});
+            for (const entry of entries) {
+                if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+                const directoryRun = parseManagedRunDirectory(entry.name);
+                if (Date.parse(directoryRun) !== Date.parse(runTime)) continue;
+                const directory = path.join(publicRoot, entry.name), file = path.join(directory, `${group.name}.grib2`);
+                let dirStat, stat;
+                try {
+                    dirStat=await fsp.lstat(directory);
+                    stat=await fsp.lstat(file);
+                } catch(error) { if(error?.code!=='ENOENT')exists=true; continue; }
+                if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || stat.isSymbolicLink() || !stat.isFile()) { exists = true; continue; }
+                exists = true;
+                try {
+                    let manifest=null;
+                    try { manifest=JSON.parse(await fsp.readFile(activeRunFile, 'utf8')); } catch {}
+                    if (manifest && path.resolve(root, manifest.directory) === path.resolve(directory)) {
+                        const receipt = manifest.packages?.find(item=>item.name===group.name&&item.file===path.basename(file));
+                        if (!receipt || receipt.bytes !== stat.size) continue;
+                    }
+                    await validateGrib(file);
+                    assertPublicGroupInventory(await runner(root, [file, '-s']), runTime, group);
+                    return 'downloaded';
+                } catch { exists = true; }
+            }
+        } catch {}
+        return exists ? 'invalid' : 'not-downloaded';
+    }
+    async function discoverRemote(force = false) {
+        const run = await fetchPublicCatalog(force);
+        const operation = queue.then(()=>Promise.all(run.groups.map(async group=>({...group,status:await groupStatus(run.runTime,group)}))));
+        queue = operation.catch(()=>{});
+        return {...run,groups:await operation};
+    }
+    async function discover(force=false) {
+        const operation=queue.then(()=>discoverLocal(force));
+        queue=operation.catch(()=>{});
+        return operation;
+    }
+    async function performCleanup(at = now()) {
+        const expired = [], directoriesToCheck = new Set();
+        const publicRoot = path.join(root, PUBLIC_RUN_ROOT);
+        let activeManifest = null, activeRunDirectory = null;
+        try {
+            const manifest = JSON.parse(await fsp.readFile(activeRunFile, 'utf8'));
+            const directory = path.resolve(root, manifest.directory), expectedRoot = path.resolve(root, PUBLIC_RUN_ROOT);
+            const runDirName = path.basename(directory), parsedRun = parseManagedRunDirectory(runDirName);
+            if (manifest.version === 1 && Number.isFinite(Date.parse(manifest.runTime)) && Date.parse(parsedRun) === Date.parse(manifest.runTime) &&
+                Array.isArray(manifest.packages) && directory.startsWith(expectedRoot + path.sep)) {
+                const dirStat = await fsp.lstat(directory);
+                if (!dirStat.isSymbolicLink() && dirStat.isDirectory()) { activeManifest = manifest; activeRunDirectory = directory; }
+            }
+        } catch {}
+        // Remove expired references first. If the atomic switch fails, no referenced GRIB is deleted.
+        if (activeManifest) {
+            const kept = [], expiredNames = new Set();
+            for (const item of activeManifest.packages) {
+                const group = item && PUBLIC_GROUP_BY_NAME.get(item.name);
+                if (group && expiryForGroup(activeManifest.runTime, item.name) <= at && item.file === `${item.name}.grib2`) {
+                    expiredNames.add(item.name);
+                } else kept.push(item);
+            }
+            if (expiredNames.size) {
+                const reconciled={...activeManifest,packages:kept};
+                await atomicWriteManifest(reconciled);
+                activeManifest=reconciled;
+            }
+        }
+        try {
+            const rootStat = await fsp.lstat(publicRoot);
+            if (!rootStat.isSymbolicLink() && rootStat.isDirectory()) {
+                for (const entry of await fsp.readdir(publicRoot, {withFileTypes:true})) {
+                    if (!entry.isDirectory() || entry.name.startsWith('.')) continue; // staging and unknown folders are never traversed
+                    const runTime = parseManagedRunDirectory(entry.name);
+                    if (!runTime) continue;
+                    const directory = path.join(publicRoot, entry.name), dirStat = await fsp.lstat(directory);
+                    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+                    directoriesToCheck.add(directory);
+                    for (const group of AROME_IP1_GROUPS) {
+                        if (expiryForGroup(runTime, group.name) > at) continue;
+                        const file = path.join(directory, `${group.name}.grib2`);
+                        if (directory === activeRunDirectory && activeManifest?.packages.some(item=>item.file===path.basename(file)&&item.name===group.name)) continue;
+                        try {
+                            const stat = await fsp.lstat(file);
+                            if (!stat.isSymbolicLink() && stat.isFile()) {
+                                await validateGrib(file);
+                                assertPublicGroupInventory(await runner(root, [file, '-s']), runTime, group);
+                                expired.push(file);
+                            }
+                        } catch {}
+                    }
+                }
+            }
+        } catch {}
+        // Legacy managed cache files require both their download receipt and an inventory that
+        // agrees with the run/block identity. Unverifiable or busy files are deliberately kept.
+        try {
+            const cacheStat = await fsp.lstat(cache);
+            if (!cacheStat.isSymbolicLink() && cacheStat.isDirectory()) for (const name of await fsp.readdir(cache)) {
+                const match = /^AROME_0\.025_IP1_(\d{8}T\d{9}Z)_(\d{2,3}H\d{2,3}H)\.grib2$/.exec(name);
+                if (!match) continue;
+                const file = path.join(cache, name), groupHours = blockHours(match[2]);
+                try {
+                    const stat = await fsp.lstat(file), metaFile = file + '.json', metaStat = await fsp.lstat(metaFile);
+                    if (stat.isSymbolicLink() || !stat.isFile() || metaStat.isSymbolicLink() || !metaStat.isFile() || !groupHours.length) continue;
+                    const meta = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+                    if (meta.bytes !== stat.size) continue;
+                    await validateGrib(file);
+                    const info = inventorySummary(await runner(root, [file, '-s']));
+                    const stamp = new Date(info.runTime).toISOString().replace(/[-:.]/g, '');
+                    if (stamp !== match[1] || info.forecastHours.length !== groupHours.length || info.forecastHours.some((hour,index)=>hour!==groupHours[index])) continue;
+                    if (Date.parse(info.runTime) + info.forecastHours.at(-1) * HOUR_MS + EXPIRY_GRACE_MS <= at) expired.push(file);
+                } catch {}
+            }
+        } catch {}
+        let removed = 0, busy = 0;
+        for (const file of new Set(expired)) {
+            try {
+                const stat = await fsp.lstat(file);
+                if (stat.isSymbolicLink() || !stat.isFile()) continue;
+                await unlinkImpl(file); removed++;
+                if (path.dirname(file) === cache) await fsp.rm(file + '.json', {force:true});
+            } catch (error) {
+                if (['EBUSY','EPERM','EACCES'].includes(error?.code)) busy++;
+            }
+        }
+        for (const directory of directoriesToCheck) {
+            if (directory === activeRunDirectory) continue;
+            try { await fsp.rmdir(directory); } catch {} // only removes an empty, known run directory
+        }
+        for (const [id, source] of sources) {
+            if (Array.isArray(source.groups)) {
+                const remaining=[];
+                for (const group of source.groups) {
+                    if (expiryForGroup(source.runTime, group.name) <= at) continue;
+                    try { const stat=await fsp.lstat(group.file); if(stat.isFile()&&!stat.isSymbolicLink())remaining.push(group); } catch {}
+                }
+                source.groups=remaining;
+                source.forecastHours=forecastHoursForGroups(remaining).filter(hour=>Date.parse(source.runTime)+hour*HOUR_MS>=utcHour(at));
+                if (!remaining.length || !source.forecastHours.length) sources.delete(id);
+            } else if (source.file) {
+                try {
+                    const stat=await fsp.lstat(source.file);
+                    if(!stat.isFile()||stat.isSymbolicLink())sources.delete(id);
+                    else {
+                        source.forecastHours=source.forecastHours.filter(hour=>Date.parse(source.runTime)+hour*HOUR_MS>=utcHour(at));
+                        if(!source.forecastHours.length)sources.delete(id);
+                    }
+                }
+                catch { sources.delete(id); }
+            }
+        }
+        catalog = null;
+        return {removed, busy};
+    }
+    function cleanup() {
+        if (cleanupPending) return cleanupPending;
+        const operation = queue.then(()=>performCleanup());
+        queue = operation.catch(error=>{console.error(`AROME cleanup failed: ${safeError(error).code} ${safeError(error).message}`);});
+        cleanupPending = operation.finally(()=>{cleanupPending=null;});
+        return cleanupPending;
+    }
+    async function downloadGroup(run, group, destination, progress, fileIndex, overallBefore, downloadGroups=run.groups) {
         const url=validatePublicObjectUrl(group.url,{runTime:run.runTime,group:group.name});
         if(!url)fail('CATALOG_INVALID','URL de ressource publique AROME invalide.');
         for(let attempt=0;attempt<2;attempt++) {
@@ -364,15 +547,15 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
                 const total=headerSize||group.bytes||null;
                 const displayTotal=total||ESTIMATED_DOWNLOAD_BYTES;
                 const fileTotalEstimated=!total;
-                const overallEstimate=publicRunEstimatedBytes(run.groups);
+                const overallEstimate=publicRunEstimatedBytes(downloadGroups);
                 const overallTotalBytes=overallEstimate.bytes;
-                progress({state:'downloading',fileIndex,fileCount:run.groups.length,fileName:group.name,fileBytes:0,fileTotalBytes:displayTotal,
+                progress({state:'downloading',fileIndex,fileCount:downloadGroups.length,fileName:group.name,fileBytes:0,fileTotalBytes:displayTotal,
                     fileTotalEstimated,overallBytes:overallBefore,overallTotalBytes,overallTotalEstimated:overallEstimate.estimated});
                 await pipeline(Readable.fromWeb(response.body),new Transform({transform(chunk,enc,done){bytes+=chunk.length;
-                    progress({state:'downloading',fileIndex,fileCount:run.groups.length,fileName:group.name,fileBytes:bytes,fileTotalBytes:displayTotal,
+                    progress({state:'downloading',fileIndex,fileCount:downloadGroups.length,fileName:group.name,fileBytes:bytes,fileTotalBytes:displayTotal,
                         fileTotalEstimated,overallBytes:overallBefore+bytes,overallTotalBytes,overallTotalEstimated:overallEstimate.estimated});done(null,chunk);}}),fs.createWriteStream(partial,{flags:'wx'}));
                 if(total&&bytes!==total)fail('DOWNLOAD_INCOMPLETE','Téléchargement du paquet AROME incomplet.');
-                progress({state:'validating',fileIndex,fileCount:run.groups.length,fileName:group.name,overallBytes:overallBefore+bytes,overallTotalBytes});
+                progress({state:'validating',fileIndex,fileCount:downloadGroups.length,fileName:group.name,overallBytes:overallBefore+bytes,overallTotalBytes});
                 await validateGrib(partial);
                 const inventory=await runner(root,[partial,'-s']);
                 assertPublicGroupInventory(inventory,run.runTime,group);
@@ -387,7 +570,7 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
     }
     async function findReusableGroup(runTime,group) {
         const expected=PUBLIC_GROUP_BY_NAME.get(group.name);
-        if(!expected)return null;
+        if(!expected||expiryForGroup(runTime,group.name)<=now())return null;
         let directories=[];
         try {directories=(await fsp.readdir(path.join(root,PUBLIC_RUN_ROOT),{withFileTypes:true})).filter(item=>item.isDirectory()&&!item.name.startsWith('.'));}
         catch{return null;}
@@ -463,26 +646,32 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
             if(Date.parse(input.runTime)!==Date.parse(discovered.runTime))fail('RUN_CHANGED','Un nouveau run AROME est disponible. Actualisez les périodes avant le téléchargement.',409);
             const groups=selectedNames.map(name=>discovered.groups.find(group=>group.name===name));
             if(groups.some(group=>!group))fail('GROUP_UNAVAILABLE','Une période sélectionnée n’est plus disponible dans le catalogue public.',409);
+            if(groups.some(group=>expiryForGroup(discovered.runTime,group.name)<=now()))
+                fail('GROUP_EXPIRED','Une période AROME sélectionnée a expiré et ne peut plus être téléchargée.',409);
             const run={...discovered,groups};
+            const reusableGroups=new Map();
+            for(const group of groups)reusableGroups.set(group.name,await findReusableGroup(run.runTime,group));
+            const downloadGroups=groups.filter(group=>!reusableGroups.get(group.name));
             const runId=`${run.runTime.replace(/[-:.TZ]/g,'')}-${randomUUID()}`;
             const staging=path.join(root,PUBLIC_RUN_ROOT,`.staging-${runId}`),published=path.join(root,PUBLIC_RUN_ROOT,runId);
             const manifestTemp=activeRunFile+'.'+randomUUID()+'.tmp';let publishedDirectory=false,overallBytes=0,activated=false;
             try {
                 await fsp.mkdir(staging,{recursive:true});
                 const packages=[];
+                let downloadIndex=0;
                 for(let i=0;i<run.groups.length;i++) {
                     const group=run.groups[i],destination=path.join(staging,`${group.name}.grib2`);
-                    const reusable=await findReusableGroup(run.runTime,group);
+                    const reusable=reusableGroups.get(group.name);
                     let record;
                     if(reusable) {
-                        progress({state:'reusing',fileIndex:i+1,fileCount:run.groups.length,fileName:group.name});
+                        progress({state:'reusing',fileName:group.name});
                         await fsp.copyFile(reusable.file,destination);
                         const stat=await fsp.stat(destination);
                         if(stat.size!==reusable.bytes)fail('CACHE_CORRUPT','Un groupe AROME réutilisé a changé pendant sa copie.');
                         await validateGrib(destination);
                         assertPublicGroupInventory(await runner(root,[destination,'-s']),run.runTime,group);
                         record={name:group.name,hours:group.hours,bytes:stat.size,file:path.basename(destination)};
-                    } else record=await downloadGroup(run,group,destination,progress,i+1,overallBytes);
+                    } else record=await downloadGroup(run,group,destination,progress,++downloadIndex,overallBytes,downloadGroups);
                     packages.push(record);overallBytes+=record.bytes;
                 }
                 await fsp.mkdir(path.dirname(published),{recursive:true});await renameImpl(staging,published);publishedDirectory=true;
@@ -491,15 +680,16 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
                 await fsp.writeFile(manifestTemp,JSON.stringify(manifest),{flag:'wx'});
                 await renameImpl(manifestTemp,activeRunFile);
                 activated=true;
-                const forecastHours=forecastHoursForGroups(packages);
+                const forecastHours=forecastHoursForGroups(packages).filter(hour=>Date.parse(run.runTime)+hour*HOUR_MS>=utcHour(now()));
                 const source={id:createHash('sha256').update(JSON.stringify([run.runTime,packages.map(g=>[g.name,g.bytes])])).digest('hex').slice(0,24),
                     runTime:run.runTime,groups:packages.map(group=>({...group,file:path.join(published,group.file)})),forecastHours,
                     pressureLevels:PRESSURE_LEVELS,label:'public',bytes:packages.reduce((n,g)=>n+g.bytes,0)};
                 sources.set(source.id,source);
                 const value={model:'AROME',grid:'0.025',package:'IP1',runTime:source.runTime,forecastHours:source.forecastHours,
                     pressureLevels:source.pressureLevels,sourceId:source.id,sourceLabel:'public',sourceBytes:source.bytes,local:true};
-                catalog={at:Date.now(),value};
-                const availableGroups=discovered.groups.map(({name,hours,bytes})=>({name,hours,bytes}));
+                catalog={at:now(),value};
+                const availableGroups=await Promise.all(discovered.groups.map(async({name,hours,bytes})=>({name,hours,bytes,
+                    status:await groupStatus(run.runTime,{name,hours,bytes})})));
                 progress({state:'ready',result:{...source,local:false,availableGroups}});
             } catch(error) {
                 await fsp.rm(staging,{recursive:true,force:true});await fsp.rm(manifestTemp,{force:true});
@@ -509,7 +699,9 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
         }).catch(error=>{const safe=safeError(error);console.error(`AROME update failed: ${safe.code} ${safe.message}`);progress({state:'error',error:safe});});
         return {jobId};
     }
-    return {discover,discoverRemote,start,job,update};
+    const cleanupTimer=setInterval(()=>{cleanup().catch(()=>{});},CLEANUP_INTERVAL_MS);
+    cleanupTimer.unref?.();
+    return {discover,discoverRemote,start,job,update,cleanup};
 }
 module.exports={createAromeProvider,AromeError,safeError,parseRuns,parseBlocks,blockHours,selectBlock,cacheKey,validateGrib,runWgrib,extractWind,decodeCsv,inventorySummary,
     parsePublicRunResources,publicRunIsComplete,publicRunTotalBytes,latestCompletePublicRun,latestPublicRun,validateSelectedGroupNames,validatePublicObjectUrl,PUBLIC_GROUPS};

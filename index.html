@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/print-composer.css">
     <link rel="stylesheet" href="css/arome.css">
+    <link rel="stylesheet" href="css/poi.css">
 </head>
 
 <body>
@@ -21,10 +22,35 @@
 
     <div class="toolbar-separator"></div>
 
+    <label id="mapBackgroundLabel" for="aromeMapSelect">Fond</label>
+    <select id="aromeMapSelect" aria-label="Fond de carte">
+      <option value="/maps/marseille-2026.pdf" selected>Carte aviation PDF</option>
+      <option value="pdf-profile:carte-sans-aero.json" data-global-background>Carte sans aéro</option>
+      <option value="ign-satellite">Satellite — IGN</option>
+    </select>
+
     <button id="zoomOut" title="Zoom arrière">−</button>
     <button id="zoomIn" title="Zoom avant">+</button>
     <button id="zoomReset">100%</button>
     <button id="centerRoute">Centrer sur la route</button>
+    <button id="ignRefreshVisible" type="button" hidden>Actualiser les images</button>
+    <span id="ignCacheStatus" role="status" aria-live="polite" hidden></span>
+    <details id="ignOfflinePanel" hidden>
+      <summary>Préparer la carte hors connexion</summary>
+      <div class="ignOfflineControls">
+        <div>Navigation : <strong id="ignOfflineRouteName">Route actuelle</strong></div>
+        <label for="ignCorridorPreset">Couloir de chaque côté</label>
+        <select id="ignCorridorPreset"><option value="km5">5 km</option><option value="km10">10 km</option><option value="km20" selected>20 km</option><option value="km30">30 km</option><option value="custom">Personnalisé</option></select>
+        <input id="ignCorridorCustom" type="number" min="1" max="100" step="1" value="20" aria-label="Distance personnalisée en kilomètres" hidden>
+        <label>Niveaux de zoom <select id="ignZoomMin" aria-label="Zoom minimum"></select> à <select id="ignZoomMax" aria-label="Zoom maximum"></select></label>
+        <small>Valeurs élevées : plus de détails et beaucoup plus d’espace. Défaut : 10 à 12.</small>
+        <button id="ignOfflineEstimate" type="button">Estimer le téléchargement</button>
+        <div id="ignOfflineEstimateResult" role="status" aria-live="polite"></div>
+        <button id="ignOfflineStart" type="button" disabled>Télécharger les images manquantes</button>
+        <div class="ignOfflineProgress"><progress id="ignOfflineProgress" max="1" value="0"></progress><span id="ignOfflineProgressText"></span></div>
+        <div class="ignOfflineActions"><button id="ignOfflinePause" type="button" disabled>Pause</button><button id="ignOfflineResume" type="button" disabled>Reprendre</button><button id="ignOfflineCancel" type="button" disabled>Annuler</button></div>
+      </div>
+    </details>
     <button id="weatherRefresh" type="button" hidden>Actualiser</button>
     <button id="notamRefresh" type="button" hidden>Actualiser</button>
     <details id="pdfDisplayFilters">
@@ -102,6 +128,7 @@
         <button type="button" class="domainButton" data-domain="meteo" aria-selected="false">METEO</button>
         <button type="button" class="domainButton" data-domain="notam" aria-selected="false">NOTAM</button>
         <button type="button" class="domainButton" data-domain="carte" aria-selected="false">CARTE</button>
+        <button type="button" class="domainButton" data-domain="poi" aria-selected="false">POI</button>
         <button type="button" class="domainButton" data-domain="calculs" aria-selected="false">CALCULS</button>
         <button type="button" class="domainButton" data-domain="imprimer" aria-selected="false">IMPRIMER</button>
     </nav>
@@ -250,20 +277,11 @@
         </nav>
         <section id="aromeControls" hidden>
           <p>Vent AROME · Météo-France · grille 0,025°</p>
-          <div id="aromeApiKeyPanel" aria-label="Validité de la clé API Météo-France">
-            <p id="aromeApiKeyStatus">Clé API Météo-France : vérification locale…</p>
-            <p id="aromeApiKeyExpiry"></p>
-            <div class="aromeApiKeyValidity">
-              <span>Validité 3 ans : <strong id="aromeApiKeyValiditySeconds">94608000</strong> secondes</span>
-              <button id="aromeApiKeyCopyValidity" type="button">Copier 94608000</button>
-            </div>
-            <p class="aromeApiKeyInstructions">Dans le portail, choisissez « API Key », entrez 94608000, cliquez « Generate Token », puis copiez la clé générée ici.</p>
-            <button id="aromeApiKeyPortal" type="button">Ouvrir le portail Météo-France</button>
-            <label for="aromeApiKeyPaste">Clé API générée</label>
-            <textarea id="aromeApiKeyPaste" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Coller ici la clé API Météo-France"></textarea>
-            <button id="aromeApiKeySave" type="button">Enregistrer la clé</button>
-            <p id="aromeApiKeyMessage" role="status" aria-live="polite"></p>
-          </div>
+          <label for="aromeProfileSelect">Profil de carte</label>
+          <select id="aromeProfileSelect" aria-describedby="aromeProfileStatus">
+            <option value="">Carte complète (par défaut)</option>
+          </select>
+          <p id="aromeProfileStatus" role="status" aria-live="polite"></p>
           <p id="aromeDataAge">Âge des données : —</p>
           <p id="aromeRun"></p>
           <button id="aromeRefresh" type="button" disabled>Mettre à jour le GRIB</button>
@@ -378,6 +396,9 @@
           <p id="pdfFilterProfileStatus" role="status"></p>
         </section>
       </section>
+      <section id="poiPanel" class="domainPanel" data-domain-panel="poi" hidden>
+        <div id="poiManager"></div>
+      </section>
       <section id="calculsPanel" class="domainPanel" data-domain-panel="calculs" hidden>
         <h2>Calculs</h2>
         <p>Audit des résultats actuels et fiche de révision : navigation par branche et devis carburant.</p>
@@ -399,9 +420,21 @@
           <label><input type="checkbox" data-print-item="weather"> Météo METAR / TAF</label>
           <label><input type="checkbox" data-print-item="notam"> NOTAM</label>
           <label><input type="checkbox" data-print-item="aircraft"> Données appareil</label>
-          <label><input type="checkbox" data-print-item="map" checked> Carte principale / état actuel + navigation</label>
+          <label class="printMapParent"><input type="checkbox" data-print-item="map" checked> Carte SIA</label>
+          <fieldset class="printMapAnnotations" data-print-annotations-for="map"><legend>Annotations — carte SIA</legend>
+            <label><input type="checkbox" data-print-item="annotation:map:timing" checked> Marques de temps</label>
+            <label><input type="checkbox" data-print-item="annotation:map:pois"> POI</label>
+            <label><input type="checkbox" data-print-item="annotation:map:cm"> Cm — Cap magnétique</label>
+          </fieldset>
+          <label class="printMapParent"><input type="checkbox" data-print-item="satelliteMap"> Carte satellite IGN</label>
+          <fieldset class="printMapAnnotations" data-print-annotations-for="satelliteMap" disabled><legend>Annotations — carte satellite IGN</legend>
+            <label><input type="checkbox" data-print-item="annotation:satelliteMap:timing" checked> Marques de temps</label>
+            <label><input type="checkbox" data-print-item="annotation:satelliteMap:pois"> POI</label>
+            <label><input type="checkbox" data-print-item="annotation:satelliteMap:cm"> Cm — Cap magnétique</label>
+          </fieldset>
           <div id="printFilterProfiles"></div>
-          <label><input type="checkbox" data-print-item="calculations"> Feuille de calculs</label>
+          <label><input type="checkbox" data-print-item="navigationCalculations"> Calculs de navigation</label>
+          <label><input type="checkbox" data-print-item="fuelEstimate"> Devis carburant</label>
         </fieldset>
         <div class="printComposerActions">
           <button id="refreshPrintPreview" type="button">Actualiser l’aperçu</button>
@@ -423,11 +456,13 @@
       <section id="supAipView" aria-label="Publications SUP AIP" hidden>
         <div id="supAipContent"></div>
       </section>
-      <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg></div>
+      <div id="mapContainer"><div id="pdfCanvas"></div><svg id="measurementOverlay" aria-label="Mesure temporaire"></svg><svg id="waypointOverlay"></svg><div id="poiMapOverlay" aria-label="Repères visuels"></div></div>
+      <div id="routeSatelliteMap" hidden aria-label="Fond satellite IGN"><div id="routeSatelliteSurface"></div><svg id="routeSatelliteOverlay" aria-label="Route actuelle"></svg><div id="routeSatellitePoiOverlay" aria-label="Repères visuels"></div><div class="ignAttribution">© IGN — BD ORTHO® · Licence Ouverte 2.0 · photographie aérienne, non temps réel</div></div>
       <section id="aromeView" aria-label="Carte des vents AROME" hidden>
         <div class="aromeMapToolbar"><button id="aromeZoomOut" aria-label="Réduire la carte AROME">−</button><button id="aromeZoomIn" aria-label="Agrandir la carte AROME">+</button><span id="aromeMapCaption">AROME</span></div>
         <div id="aromeMapViewport" tabindex="0" aria-label="Carte AROME : glisser pour déplacer, molette pour zoomer">
-          <div id="aromeMap"><div id="aromeTiles"></div><svg id="aromeRoute" xmlns="http://www.w3.org/2000/svg" aria-label="Route actuelle"></svg><svg id="aromeBarbs" xmlns="http://www.w3.org/2000/svg" aria-label="Vents du modèle"></svg></div>
+          <div id="aromeMap"><div id="aromeTiles"></div><svg id="aromeRoute" xmlns="http://www.w3.org/2000/svg" aria-label="Route actuelle"></svg><div id="aromePoiOverlay" aria-label="Repères visuels"></div><svg id="aromeBarbs" xmlns="http://www.w3.org/2000/svg" aria-label="Vents du modèle"></svg></div>
+          <div id="aromeSatelliteMap" hidden aria-label="Fond satellite IGN"><div id="aromeSatelliteSurface"></div><div id="aromeSatelliteOverlays"></div><div class="ignAttribution">© IGN — BD ORTHO® · Licence Ouverte 2.0 · photographie aérienne, non temps réel</div></div>
         </div>
         <p id="aromeMapStatus" role="status"></p>
         <p id="aromeInspection" role="status">Survolez ou sélectionnez une barbule pour lire le vent.</p>
@@ -439,7 +474,9 @@
       </section>
       <div id="mapContextMenu" role="menu" aria-label="Carte" hidden>
         <button id="mapCreateWaypoint" type="button" role="menuitem">Créer un waypoint</button>
-        <button type="button" role="menuitem" disabled title="Disponible ultérieurement">Créer un POI</button>
+        <button id="mapCreatePOI" type="button" role="menuitem" disabled title="Position géographique indisponible">Ajouter un POI ici</button>
+        <button id="mapCopyGPS" type="button" role="menuitem" disabled title="Position géographique indisponible">Copier GPS</button>
+        <p id="mapContextMenuStatus" role="status" aria-live="polite" hidden></p>
         <button id="mapMeasure" type="button" role="menuitem">Mesurer</button>
       </div>
     </main>
@@ -465,6 +502,8 @@
         <div><dt>Carburant total consommé</dt><dd id="printFuel"></dd></div>
         <div id="printFuelPlanBlock" hidden><dt>Devis carburant</dt><dd id="printFuelPlan"></dd></div>
         <div id="printPassengerWeightBlock" hidden><dt>Poids dispo</dt><dd id="printPassengerWeight"></dd></div>
+        <div><dt>Fb (min/Nm)</dt><dd id="printBaseFactorNm">—</dd></div>
+        <div><dt>Fb (min/Km)</dt><dd id="printBaseFactorKm">—</dd></div>
     </dl>
     <table class="printAtis printAtisDeparture" aria-label="Informations DÉPART">
         <colgroup><col style="width:10.59%"><col style="width:3.53%"><col style="width:7.83%"><col style="width:5.13%"><col style="width:5.13%"><col style="width:9.04%"><col style="width:5.95%"><col style="width:8.93%"><col style="width:7.06%"><col style="width:5.95%"><col style="width:6.39%"><col style="width:24.47%"></colgroup>

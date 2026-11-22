@@ -2,19 +2,140 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { PrintCompositionState, orderedPrintDocuments, DEFAULT_PRINT_SELECTION,
-    composePrintDocument, printComposedFrame, buildAircraftPrintSummary, buildNotamPrintDocument, sharedDocumentStyles } = require('../js/print-composer.mjs');
+    composePrintDocument, printComposedFrame, buildAircraftPrintSummary, buildNotamPrintDocument,
+    sharedDocumentStyles, selectCalculationPrintSections, resolvePrintMapConfiguration,
+    renderPrintMapSection, printAnnotationKey, migrateLegacyPoiPrintSelection } = require('../js/print-composer.mjs');
 const profiles = [{ filename:'a.json', name:'A' }, { filename:'b.json', name:'B' }];
 const keys = result => result.documents.map(d => d.key);
-const builders = Object.fromEntries(['navlog','weather','notam','aircraft','map','profile','calculations'].map(key => [key, item => ({ key:item.key })]));
+const builders = Object.fromEntries(['navlog','weather','notam','aircraft','map','satelliteMap','profile','calculations'].map(key => [key, item => ({ key:item.key })]));
 test('defaults select NavLog and current map only', () => assert.deepEqual(DEFAULT_PRINT_SELECTION, ['navlog','map']));
+test('each map defaults timing marks on and POIs and Cm off; profile maps get the same defaults', () => {
+    const state = new PrintCompositionState();
+    for (const owner of ['map','satelliteMap']) {
+        assert.equal(state.selection.has(printAnnotationKey(owner,'timing')), true);
+        assert.equal(state.selection.has(printAnnotationKey(owner,'pois')), false);
+        assert.equal(state.selection.has(printAnnotationKey(owner,'cm')), false);
+    }
+    state.reconcileProfiles(profiles);
+    for (const profile of profiles) {
+        const owner = `profile:${profile.filename}`;
+        assert.equal(state.selection.has(printAnnotationKey(owner,'timing')), true);
+        assert.equal(state.selection.has(printAnnotationKey(owner,'pois')), false);
+        assert.equal(state.selection.has(printAnnotationKey(owner,'cm')), false);
+    }
+});
+test('legacy global POI selection migrates to every map-specific POI key', () => {
+    const selection = new Set(['map','pois']);
+    assert.equal(migrateLegacyPoiPrintSelection(selection, ['map','satelliteMap','profile:sia.json']), true);
+    assert.equal(selection.has('pois'), false);
+    for (const owner of ['map','satelliteMap','profile:sia.json'])
+        assert.equal(selection.has(printAnnotationKey(owner,'pois')), true);
+    assert.equal(migrateLegacyPoiPrintSelection(selection), false);
+});
+test('annotations remain independent and invalidate only their map cache', () => {
+    const state = new PrintCompositionState();
+    for (const owner of ['map','satelliteMap','profile:sia.json']) state.cache.set(owner, { owner });
+    state.select(printAnnotationKey('satelliteMap','cm'), true);
+    assert.equal(state.selection.has(printAnnotationKey('map','cm')), false);
+    assert.equal(state.selection.has(printAnnotationKey('profile:sia.json','cm')), false);
+    assert.deepEqual([...state.cache.keys()], ['map','profile:sia.json']);
+});
 test('NOTAM is off by default and omitted from the initial print composition', async () => {
     const state = new PrintCompositionState();
     assert.equal(state.selection.has('notam'), false);
     assert.equal(keys(await state.generate(builders,()=> 'same')).includes('notam'), false);
 });
 test('all documents follow the requested order including individual profiles', () => {
-    assert.deepEqual(orderedPrintDocuments(new Set(['calculations','profile:b.json','map','aircraft','notam','weather','navlog','profile:a.json']),profiles).map(d=>d.key),
-        ['navlog','weather','notam','aircraft','map','profile:a.json','profile:b.json','calculations']);
+    assert.deepEqual(orderedPrintDocuments(new Set(['navigationCalculations','fuelEstimate','profile:b.json','satelliteMap','map','aircraft','notam','weather','navlog','profile:a.json']),profiles).map(d=>d.key),
+        ['navlog','weather','notam','aircraft','map','satelliteMap','profile:a.json','profile:b.json','calculations']);
+});
+test('satellite print is independently selectable without the main map and produces its own document', async () => {
+    const state = new PrintCompositionState();
+    state.select('map', false); state.select('satelliteMap', true);
+    const result = await state.generate(builders, () => 'same');
+    assert.deepEqual(keys(result), ['navlog', 'satelliteMap']);
+    assert.equal(result.documents.find(item => item.key === 'satelliteMap').node.key, 'satelliteMap');
+});
+test('every selected map section dispatches to its explicit background in any combination and active mode', async () => {
+    const siaProfile = { ...JSON.parse(fs.readFileSync('nav/pdf-filter-profiles/carte-SIA.json','utf8')),
+        filename:'carte-SIA.json' };
+    const sansProfile = { ...JSON.parse(fs.readFileSync('nav/pdf-filter-profiles/carte-sans-aero.json','utf8')),
+        filename:'carte-sans-aero.json' };
+    const sat = { key:'satelliteMap', background:'ign-satellite' };
+    const main = { key:'map', background:'aviation-pdf' };
+    const sia = { key:'profile:carte-SIA.json', background:'aviation-pdf', profile:siaProfile };
+    const sans = { key:'profile:carte-sans-aero.json', background:'aviation-pdf', profile:sansProfile };
+    const selected = [main, sat, sia, sans];
+    for (const active of ['pdf', 'satellite']) for (let mask = 1; mask < 16; mask++) {
+        const outputs = [];
+        const included = selected.filter((_, index) => mask & (1 << index));
+        for (const item of included) {
+            const config = resolvePrintMapConfiguration(item, active);
+            const output = await renderPrintMapSection(config, {
+                'ign-satellite': () => ({ source:'ign-mbtiles', key:item.key }),
+                'aviation-pdf': value => ({ source:'pdf-page', profile:value.profile?.filename ?? null,
+                    otherVisible:value.profile?.filterState.masters.other ?? null })
+            });
+            outputs.push(output);
+        }
+        assert.deepEqual(outputs.map(output => output.source), selected.filter((_, index) => mask & (1 << index))
+            .map(item => item.key === 'satelliteMap' ? 'ign-mbtiles' : 'pdf-page'));
+        assert.deepEqual(outputs.filter(output => output.profile).map(output => output.profile),
+            included.filter(item => item.profile).map(item => item.profile.filename));
+        assert.deepEqual(outputs.filter(output => output.profile).map(output => output.otherVisible),
+            included.filter(item => item.profile).map(item => item.profile.filterState.masters.other));
+        if (mask === 15) {
+            assert.deepEqual(outputs.map(output => output.source), ['pdf-page','ign-mbtiles','pdf-page','pdf-page']);
+            assert.deepEqual(outputs.slice(2).map(output => output.profile), ['carte-SIA.json', 'carte-sans-aero.json']);
+            assert.deepEqual(outputs.slice(2).map(output => output.otherVisible), [true, false]);
+        }
+    }
+});
+test('the SIA map and saved filter cards always use PDF regardless of the interactive background', () => {
+    const siaMap = { key:'map', background:'aviation-pdf' };
+    assert.equal(resolvePrintMapConfiguration(siaMap, 'pdf').background, 'aviation-pdf');
+    assert.equal(resolvePrintMapConfiguration(siaMap, 'satellite').background, 'aviation-pdf');
+    for (const filename of ['carte-SIA.json', 'carte-sans-aero.json'])
+        assert.equal(resolvePrintMapConfiguration({ key:`profile:${filename}`, background:'aviation-pdf',
+            profile:{ filename } }, 'satellite').background, 'aviation-pdf');
+});
+test('navigation and fuel calculation selections independently share one calculation document', () => {
+    for (const [navigation, fuel, included] of [
+        [false, false, false], [true, false, true], [false, true, true], [true, true, true]
+    ]) {
+        const selection = new Set();
+        if (navigation) selection.add('navigationCalculations');
+        if (fuel) selection.add('fuelEstimate');
+        assert.equal(orderedPrintDocuments(selection).some(item => item.key === 'calculations'), included);
+    }
+});
+test('each calculation selection keeps only its section and removes excluded flow without gaps', () => {
+    const makeWorksheet = () => {
+        const make = section => ({ dataset:{ calculationPrintSection:section }, removed:false,
+            remove() { this.removed=true; } });
+        return { children:[make('navigation'),make('fuel') ] };
+    };
+    for (const [navigation, fuel] of [[false,false],[true,false],[false,true],[true,true]]) {
+        const selection = new Set();
+        if (navigation) selection.add('navigationCalculations');
+        if (fuel) selection.add('fuelEstimate');
+        const worksheet = makeWorksheet();
+        selectCalculationPrintSections(worksheet, selection);
+        assert.equal(worksheet.children[0].removed, !navigation);
+        assert.equal(worksheet.children[1].removed, !fuel);
+        assert.equal(worksheet.children.filter(child => !child.removed).length, Number(navigation) + Number(fuel));
+    }
+});
+test('the shared calculation builder receives both current independent selections', async () => {
+    const state = new PrintCompositionState();
+    state.select('navigationCalculations', true); state.select('fuelEstimate', true);
+    let received;
+    const result = await state.generate({ ...builders, calculations: (_item, selection) => {
+        received = new Set(selection); return { navigation:selection.has('navigationCalculations'), fuel:selection.has('fuelEstimate') };
+    } }, () => 'same');
+    assert.deepEqual([...received], ['navlog','map','annotation:map:timing','annotation:satelliteMap:timing',
+        'navigationCalculations','fuelEstimate']);
+    assert.deepEqual(result.documents.find(item => item.key === 'calculations').node, { navigation:true, fuel:true });
 });
 for (const key of ['navlog','weather','notam','aircraft','map','profile:a.json','profile:b.json','calculations']) {
     test(`${key} is independently selectable and removable`, async () => {
@@ -163,12 +284,55 @@ test('aircraft output uses current supplied values safely', () => {
     const values=summary.children[1].children.filter((_,i)=>i%2).map(n=>n.textContent); assert.deepEqual(values,['<aircraft>','90 kt','—']);
 });
 test('missing aircraft requires a profile or deselection', () => assert.throws(()=>buildAircraftPrintSummary(fakeDocument(),null),/Aucun profil avion/));
-test('the Imprimer menu exposes an optional NOTAM checkbox in the existing selection fieldset', () => {
+test('the Imprimer menu exposes separate calculation and fuel checkboxes in the existing fieldset', () => {
     const html=fs.readFileSync('index.html','utf8');
-    const start=html.indexOf('id="printDocumentSelection"'), end=html.indexOf('</fieldset>',start);
-    const fieldset=html.slice(start,end);
-    assert.match(fieldset,/<input[^>]*type="checkbox"[^>]*data-print-item="notam"[^>]*>\s*NOTAM/);
-    assert.doesNotMatch(fieldset,/<input[^>]*data-print-item="notam"[^>]*checked/);
+    assert.match(html,/<input[^>]*type="checkbox"[^>]*data-print-item="notam"[^>]*>\s*NOTAM/);
+    assert.doesNotMatch(html,/<input[^>]*data-print-item="notam"[^>]*checked/);
+    assert.match(html,/<input[^>]*data-print-item="navigationCalculations"[^>]*>\s*Calculs de navigation/);
+    assert.match(html,/<input[^>]*data-print-item="fuelEstimate"[^>]*>\s*Devis carburant/);
+    assert.doesNotMatch(html,/data-print-item="calculations"/);
+});
+test('the satellite checkbox is unchecked and precedes its independent POI annotation option', () => {
+    const html=fs.readFileSync('index.html','utf8');
+    const main=html.indexOf('data-print-item="map"'), satellite=html.indexOf('data-print-item="satelliteMap"'),
+        pois=html.indexOf('data-print-item="annotation:satelliteMap:pois"');
+    assert.ok(main >= 0 && main < satellite && satellite < pois);
+    const checkbox=html.slice(html.lastIndexOf('<input',satellite),html.indexOf('>',satellite));
+    assert.match(checkbox,/type="checkbox"/); assert.doesNotMatch(checkbox,/\bchecked\b/);
+    assert.match(html.slice(satellite,pois),/Carte satellite IGN/);
+});
+test('static map parents each own three independently keyed child controls', () => {
+    const html=fs.readFileSync('index.html','utf8');
+    for (const owner of ['map','satelliteMap']) {
+        const parent=html.indexOf(`data-print-item="${owner}"`);
+        const group=html.indexOf(`data-print-annotations-for="${owner}"`);
+        assert.ok(parent>=0 && group>parent);
+        const section=html.slice(group,html.indexOf('</fieldset>',group));
+        for (const option of ['timing','pois','cm']) assert.match(section,new RegExp(`data-print-item="annotation:${owner}:${option}"`));
+        assert.equal((section.match(/type="checkbox"/g)||[]).length,3);
+    }
+    assert.doesNotMatch(html,/data-print-item="pois"/);
+});
+test('saved PDF profiles receive their own annotation group and disabled parent-child behavior', () => {
+    const source=fs.readFileSync('js/print-composer.mjs','utf8');
+    assert.match(source,/const owner = `profile:\$\{profile\.filename\}`/);
+    assert.match(source,/annotations\.dataset\.printAnnotationsFor = owner/);
+    assert.match(source,/\[\["timing", "Marques de temps"\], \["pois", "POI"\], \["cm",/);
+    assert.match(source,/printAnnotationKey\(owner, key\)/);
+    assert.match(source,/group\.disabled = !parent\?\.checked/);
+    assert.match(source,/syncAnnotationAvailability\(\);\s*if \(input\.dataset\.printItem/);
+    const html=fs.readFileSync('index.html','utf8');
+    assert.match(html,/data-print-item="map" checked/);
+    assert.match(html,/data-print-item="satelliteMap"> Carte satellite IGN/);
+    assert.match(html,/data-print-annotations-for="satelliteMap" disabled/);
+});
+test('the printable SIA and IGN maps keep explicit backgrounds when the screen background changes', () => {
+    const html=fs.readFileSync('index.html','utf8');
+    const source=fs.readFileSync('js/print-composer.mjs','utf8');
+    assert.match(html,/data-print-item="map" checked> Carte SIA<\/label>/);
+    assert.match(source,/key: "map", title: "Carte SIA", page: "map", background: "aviation-pdf"/);
+    assert.match(source,/item\?\.key === "map"[\s\S]*?return \{ background: "aviation-pdf", profile: null, filterFilename: SIA_PRINT_FILTER_FILENAME \}/);
+    assert.match(source,/item\?\.background === "ign-satellite" \|\| item\?\.key === "satelliteMap"[\s\S]*?background: "ign-satellite"/);
 });
 test('selected NOTAM adds a NOTAM document to the existing composer', async () => {
     const state=new PrintCompositionState(); state.select('notam',true);
@@ -270,8 +434,15 @@ test('print CSS reuses NavLog rules and calculation styles', () => {
     assert.ok(styles.includes('.original{color:black}')); assert.match(styles,/@page navlog.*A4 landscape/); assert.match(styles,/@page portrait.*A4 portrait/);
     assert.match(styles,/break-before:page/); assert.match(styles,/printDocumentLabel.*display:none/s); assert.match(styles,/\.printNotam/);
 });
-test('map variants use private filter state and shared visible-map geometry', () => {
+test('map variants use explicit source dispatch, private PDF filter state and source-specific geometry', () => {
     const app=fs.readFileSync('js/app.js','utf8'); const block=app.slice(app.indexOf('async function buildComposedMap'),app.indexOf('printComposer = installPrintComposer'));
-    assert.match(block,/createDetailedPdfFilterState/); assert.match(block,/renderVisibleMap/); assert.match(block,/printOverlayCopy\(overlay, plan\)/);
-    assert.doesNotMatch(block,/applyPdfFilterState|\.scrollLeft\s*=|\.scrollTop\s*=|zoom\s*=/);
+    assert.match(block,/resolvePrintMapConfiguration\(item, printMapContext\?\.kind\)/);
+    assert.match(block,/"ign-satellite": \(\) => buildComposedSatelliteMap/);
+    assert.match(block,/"aviation-pdf": \(\) => buildComposedPdfMap/);
+    assert.match(block,/createDetailedPdfFilterState/); assert.match(block,/createDetailedPdfOperationsFilter/);
+    assert.match(block,/renderVisibleMap/); assert.match(block,/printOverlayCopy\(overlaySource, plan\)/);
+    assert.match(block,/background: "aviation-pdf"/); assert.match(block,/pdfFilterProfile = configuration\.profile\.filename/);
+    assert.match(block,/fitPdfRoutePrintPlan/); assert.match(block,/appendPdfNavigationGeometry/);
+    assert.match(block,/selection\.has\(printAnnotationKey\(annotationOwner, "pois"\)\)/);
+    assert.doesNotMatch(block,/applyPdfFilterState|\.scrollLeft\s*=|\.scrollTop\s*=|zoom\s*=|satelliteBackground\s*=|mapBackgroundSelect\.value\s*=/);
 });

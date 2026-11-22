@@ -6,23 +6,80 @@ export const PRINT_DOCUMENTS = Object.freeze([
     { key: "weather", title: "Météo METAR / TAF", page: "portrait" },
     { key: "notam", title: "NOTAM", page: "portrait" },
     { key: "aircraft", title: "Données appareil", page: "portrait" },
-    { key: "map", title: "Carte principale / état actuel", page: "map" },
+    { key: "map", title: "Carte SIA", page: "map", background: "aviation-pdf" },
+    { key: "satelliteMap", title: "Carte satellite IGN", page: "map", background: "ign-satellite" },
     { key: "calculations", title: "Feuille de calculs", page: "calculations" }
 ]);
+export const PRINT_CALCULATION_SECTIONS = Object.freeze(["navigationCalculations", "fuelEstimate"]);
 export const DEFAULT_PRINT_SELECTION = Object.freeze(["navlog", "map"]);
+// "Carte SIA" always prints with this saved profile; it is not offered a second time as a profile map.
+export const SIA_PRINT_FILTER_FILENAME = "carte-SIA.json";
+export const PRINT_MAP_ANNOTATIONS = Object.freeze(["timing", "pois", "cm"]);
+
+export function printAnnotationKey(mapKey, annotation) {
+    if (!PRINT_MAP_ANNOTATIONS.includes(annotation)) throw new TypeError("Option d'annotation inconnue.");
+    return `annotation:${mapKey}:${annotation}`;
+}
+
+export function printAnnotationOwner(key) {
+    if (typeof key !== "string" || !key.startsWith("annotation:")) return null;
+    const split = key.lastIndexOf(":");
+    const annotation = key.slice(split + 1), owner = key.slice("annotation:".length, split);
+    return PRINT_MAP_ANNOTATIONS.includes(annotation) && owner ? owner : null;
+}
+
+export function migrateLegacyPoiPrintSelection(selection, mapKeys = ["map", "satelliteMap"]) {
+    if (!selection.has("pois")) return false;
+    for (const mapKey of mapKeys) selection.add(printAnnotationKey(mapKey, "pois"));
+    selection.delete("pois");
+    return true;
+}
 
 export function orderedPrintDocuments(selection, profiles = []) {
     const maps = profiles.map(profile => ({ key: `profile:${profile.filename}`,
-        title: `Carte — ${profile.name}`, page: "map", profile }));
-    const all = [...PRINT_DOCUMENTS.slice(0, 5), ...maps, PRINT_DOCUMENTS[5]];
-    return all.filter(item => selection.has(item.key));
+        title: `Carte — ${profile.name}`, page: "map", background: "aviation-pdf", profile }));
+    const all = [...PRINT_DOCUMENTS.slice(0, 6), ...maps, PRINT_DOCUMENTS[6]];
+    return all.filter(item => item.key === "calculations"
+        ? selection.has("calculations") || PRINT_CALCULATION_SECTIONS.some(key => selection.has(key))
+        : selection.has(item.key));
+}
+
+export function resolvePrintMapConfiguration(item, activeBackground) {
+    if (item?.profile) return { background: "aviation-pdf", profile: item.profile };
+    if (item?.background === "ign-satellite" || item?.key === "satelliteMap")
+        return { background: "ign-satellite", profile: null };
+    if (item?.key === "map" || item?.background === "aviation-pdf" || item?.background === "active")
+        return { background: "aviation-pdf", profile: null, filterFilename: SIA_PRINT_FILTER_FILENAME };
+    throw new Error("Fond de carte indisponible pour cette section d'impression.");
+}
+
+export function renderPrintMapSection(configuration, renderers) {
+    const renderer = renderers?.[configuration?.background];
+    if (typeof renderer !== "function") throw new Error("Rendu de fond indisponible pour cette section d'impression.");
+    return renderer(configuration);
+}
+
+// Keep both calculation sections in one flowing document. The legacy key is accepted
+// for callers that still select the former combined worksheet option.
+export function selectCalculationPrintSections(worksheet, selection) {
+    const includeNavigation = selection.has("calculations") || selection.has("navigationCalculations");
+    const includeFuel = selection.has("calculations") || selection.has("fuelEstimate");
+    for (const child of [...worksheet.children]) {
+        const section = child.dataset?.calculationPrintSection;
+        if ((section === "navigation" && !includeNavigation) || (section === "fuel" && !includeFuel)) child.remove();
+    }
+    const first = worksheet.children[0];
+    if (first) first.dataset.calculationPrintFirst = "true";
+    return worksheet;
 }
 
 // Session-only selection, shared by preview and final print. No application data is held here.
 export class PrintCompositionState {
     constructor() {
-        this.selection = new Set(DEFAULT_PRINT_SELECTION);
+        this.selection = new Set([...DEFAULT_PRINT_SELECTION,
+            printAnnotationKey("map", "timing"), printAnnotationKey("satelliteMap", "timing")]);
         this.profiles = [];
+        this.profileAnnotationsInitialized = new Set();
         this.cache = new Map();
         this.pending = new Map();
         this.version = 0;
@@ -30,7 +87,18 @@ export class PrintCompositionState {
         this.result = null;
     }
     select(key, included) {
-        if (included) this.selection.add(key); else this.selection.delete(key);
+        if (key === "pois") {
+            const owners = ["map", "satelliteMap", ...this.profiles.map(profile => `profile:${profile.filename}`)];
+            for (const owner of owners) {
+                const annotationKey = printAnnotationKey(owner, "pois");
+                if (included) this.selection.add(annotationKey); else this.selection.delete(annotationKey);
+                this.cache.delete(owner); this.pending.delete(owner);
+            }
+        } else if (included) this.selection.add(key); else this.selection.delete(key);
+        const owner = printAnnotationOwner(key);
+        if (owner) {
+            this.cache.delete(owner); this.pending.delete(owner);
+        }
         this.version++;
         this.result = null;
     }
@@ -44,12 +112,23 @@ export class PrintCompositionState {
         for (const key of this.cache.keys()) if (key.startsWith("profile:")) this.cache.delete(key);
         for (const key of this.pending.keys()) if (key.startsWith("profile:")) this.pending.delete(key);
         const present = new Set(profiles.map(profile => `profile:${profile.filename}`));
+        migrateLegacyPoiPrintSelection(this.selection, ["map", "satelliteMap", ...present]);
+        for (const owner of present) {
+            if (this.profileAnnotationsInitialized.has(owner)) continue;
+            this.selection.add(printAnnotationKey(owner, "timing"));
+            this.profileAnnotationsInitialized.add(owner);
+        }
         const removed = [];
         for (const key of this.selection) {
             if (key.startsWith("profile:") && !present.has(key)) {
                 removed.push(key); this.selection.delete(key); this.cache.delete(key);
+            } else if (printAnnotationOwner(key)?.startsWith("profile:") &&
+                !present.has(printAnnotationOwner(key))) {
+                this.selection.delete(key);
             }
         }
+        for (const owner of this.profileAnnotationsInitialized)
+            if (!present.has(owner)) this.profileAnnotationsInitialized.delete(owner);
         this.version++;
         this.result = null;
         return removed;
@@ -65,11 +144,14 @@ export class PrintCompositionState {
     }
     async generate(builders, getKey, { force = false } = {}) {
         this.invalidate(getKey());
+        migrateLegacyPoiPrintSelection(this.selection,
+            ["map", "satelliteMap", ...this.profiles.map(profile => `profile:${profile.filename}`)]);
         if (force) { this.cache.clear(); this.pending.clear(); }
         const token = ++this.version;
         const key = this.contextKey;
+        const selection = new Set(this.selection);
         const documents = [], errors = [], removed = [];
-        for (const item of orderedPrintDocuments(this.selection, this.profiles)) {
+        for (const item of orderedPrintDocuments(selection, this.profiles)) {
             if (token !== this.version) return null;
             try {
                 let node = this.cache.get(item.key);
@@ -77,7 +159,7 @@ export class PrintCompositionState {
                     const builder = item.profile ? builders.profile : builders[item.key];
                     let pending = this.pending.get(item.key);
                     if (!pending) {
-                        pending = Promise.resolve().then(() => builder(item));
+                        pending = Promise.resolve().then(() => builder(item, selection));
                         this.pending.set(item.key, pending);
                     }
                     let currentPending = false;
@@ -129,6 +211,7 @@ export const PRINT_COMPOSITION_DOCUMENT_CSS = `
     .printDocument[data-page="portrait"] { page:portrait; }
     .printDocument[data-page="map"] { page:map; }
     .printDocument[data-page="calculations"] { page:calculations; }
+    #calculationWorksheet [data-calculation-print-first="true"] { margin-top:0 !important; }
     .printDocumentLabel { margin:0 0 12px; padding:8px; background:#eee; font-size:12pt; }
     .printWeather h1, .printAircraft h1 { font-size:16pt; margin:0 0 4mm; }
     .printWeather, .printAircraft { font-size:10pt; }
@@ -277,15 +360,36 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
         preview.style.height = "";
         status.textContent = message;
     }
+    function syncAnnotationAvailability() {
+        for (const group of choices.querySelectorAll("[data-print-annotations-for]")) {
+            const parent = [...choices.querySelectorAll("[data-print-item]")]
+                .find(input => input.dataset.printItem === group.dataset.printAnnotationsFor);
+            group.disabled = !parent?.checked;
+        }
+    }
     function paintProfileChoices() {
         profileChoices.replaceChildren();
         for (const profile of state.profiles) {
+            const owner = `profile:${profile.filename}`;
+            const option = doc.createElement("div"); option.className = "printProfileOption";
             const label = doc.createElement("label"), input = doc.createElement("input");
-            input.type = "checkbox"; input.dataset.printItem = `profile:${profile.filename}`;
+            input.type = "checkbox"; input.dataset.printItem = owner;
             input.checked = state.selection.has(input.dataset.printItem);
-            label.append(input, doc.createTextNode(` Carte — ${profile.name} + navigation`)); profileChoices.appendChild(label);
+            label.append(input, doc.createTextNode(` Carte — ${profile.name} + navigation`)); option.appendChild(label);
+            const annotations = doc.createElement("fieldset"); annotations.className = "printMapAnnotations";
+            annotations.dataset.printAnnotationsFor = owner;
+            const legend = doc.createElement("legend"); legend.textContent = `Annotations — ${profile.name}`;
+            annotations.appendChild(legend);
+            for (const [key, title] of [["timing", "Marques de temps"], ["pois", "POI"], ["cm", "Cm — Cap magnétique"]]) {
+                const annotationLabel = doc.createElement("label"), annotationInput = doc.createElement("input");
+                annotationInput.type = "checkbox"; annotationInput.dataset.printItem = printAnnotationKey(owner, key);
+                annotationInput.checked = state.selection.has(annotationInput.dataset.printItem);
+                annotationLabel.append(annotationInput, doc.createTextNode(title)); annotations.appendChild(annotationLabel);
+            }
+            option.appendChild(annotations); profileChoices.appendChild(option);
         }
         for (const input of choices.querySelectorAll("[data-print-item]")) input.checked = state.selection.has(input.dataset.printItem);
+        syncAnnotationAvailability();
     }
     function fitPreview() {
         if (!frame) return;
@@ -311,7 +415,7 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
                     message.textContent = `Liste des filtres indisponible : ${error.message}`; errors.appendChild(message);
                 }
                 if (localTask !== task) return;
-                if (result) state.reconcileProfiles(result.profiles);
+                if (result) state.reconcileProfiles(result.profiles.filter(profile => profile.filename !== SIA_PRINT_FILTER_FILENAME));
                 paintProfileChoices();
             }
             const result = await state.generate(builders, getKey, { force });
@@ -348,6 +452,9 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
         const input = event.target;
         if (!input.dataset.printItem) return;
         state.select(input.dataset.printItem, input.checked);
+        syncAnnotationAvailability();
+        if (input.dataset.printItem === "navigationCalculations" || input.dataset.printItem === "fuelEstimate")
+            state.invalidateDocument("calculations");
         refresh();
     });
     refreshButton.addEventListener("click", () => refresh({ profiles: true, force: true }));

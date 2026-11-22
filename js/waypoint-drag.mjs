@@ -23,7 +23,7 @@ export function previewWaypointDrag(overlay, points, id, position, zoom) {
 }
 
 export function installWaypointDragging({ surface, getWaypoints, getZoom, toPdf,
-    getBounds, enabled, preview, redraw, commit, host = window }) {
+    getBounds, enabled, preview, redraw, commit, ignoreTarget = () => false, host = window }) {
     let owned = null;
     let frame = null;
     let suppressClick = false;
@@ -65,7 +65,7 @@ export function installWaypointDragging({ surface, getWaypoints, getZoom, toPdf,
         if (owned) { consume(event); return; }
         suppressClick = false;
         if (event.button !== 0 || event.isPrimary === false ||
-            (event.pointerType && event.pointerType !== 'mouse') || !enabled()) return;
+            (event.pointerType && event.pointerType !== 'mouse') || !enabled() || ignoreTarget(event)) return;
         const waypoint = hit(event);
         if (!waypoint) return; // Empty map remains available to its existing click handler.
         const point = toPdf(event);
@@ -97,6 +97,7 @@ export function installWaypointDragging({ surface, getWaypoints, getZoom, toPdf,
     host.addEventListener('blur', () => finish(null, true));
     host.addEventListener('keydown', event => { if (event.key === 'Escape') finish(null, true); });
     surface.addEventListener('click', event => {
+        if (ignoreTarget(event)) return;
         if (suppressClick || owned || (enabled() && hit(event))) {
             suppressClick = false;
             consume(event);

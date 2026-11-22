@@ -1,0 +1,93 @@
+{
+  "format": "mynavai-route",
+  "version": 1,
+  "name": "tour de CTR",
+  "map": "marseille-2026.pdf",
+  "page": 3,
+  "speedKt": 80,
+  "fuelConsumptionLph": 15,
+  "windDirectionTrueDeg": 280,
+  "windSpeedKt": 25,
+  "magneticDeclinationDeg": 2.5,
+  "timerIntervalMinutes": 1,
+  "reverseRoute": false,
+  "includeReturnFuel": false,
+  "selectedAircraftId": "OL.json",
+  "speedUnit": "kt",
+  "distanceUnit": "NM",
+  "timerStartWaypointId": "6a7d2ff5-687a-490c-8b2f-a606ada0760e",
+  "waypoints": [
+    {
+      "id": "6a7d2ff5-687a-490c-8b2f-a606ada0760e",
+      "name": "LFNG",
+      "altitude": 5,
+      "altitudeReference": "AMSL",
+      "qnh": 1013.25,
+      "x": 1188.2496,
+      "y": 1132.9536
+    },
+    {
+      "id": "e1014740-bf2b-41c4-b408-bd1f1057c0d2",
+      "name": "AM",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1264.1105235849056,
+      "y": 1157.2243113207549
+    },
+    {
+      "id": "cd034a84-b6b8-4711-9f62-214ecf1a1097",
+      "name": "ER",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1215.4,
+      "y": 1174.8
+    },
+    {
+      "id": "915c2964-4452-49d0-9e4f-93472cd578e5",
+      "name": "SW",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1021,
+      "y": 1258.1609848484848
+    },
+    {
+      "id": "b9d384f7-cf19-46fc-b7e1-af6e1950fa12",
+      "name": "WT",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 968.5132575757576,
+      "y": 1193.931818181818
+    },
+    {
+      "id": "6cc9f3ab-6261-48ba-8c38-29789fc6f049",
+      "name": "WF",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 900.75,
+      "y": 1104.5
+    },
+    {
+      "id": "ccd42d53-ee53-45f4-80f6-087337c6587e",
+      "name": "NF",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1140.75,
+      "y": 1000.5
+    },
+    {
+      "id": "45c357a9-1862-4698-83a1-cd736dc02383",
+      "name": "LFNG",
+      "altitude": 1000,
+      "altitudeReference": "QNH",
+      "qnh": 1013.25,
+      "x": 1184.25,
+      "y": 1125.75
+    }
+  ]
+}

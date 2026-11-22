@@ -50,7 +50,7 @@ export function releaseTile(resource) {
     else { resource.width = 0; resource.height = 0; }
 }
 
-export function createTileRenderer({ renderTile, show = () => {}, hide = () => {}, onError = () => {},
+export function createTileRenderer({ renderTile, show = () => {}, hide = () => {}, isMounted = null, onError = () => {},
     size = TILE_SIZE, budget = TILE_CACHE_BYTES, ring = TILE_PREFETCH_DISTANCE }) {
     const cache = new Map(), jobs = new Map(), mounted = new Set(), failed = new Set();
     let desired = new Map(), queue = [], current = '', view = null, position = null;
@@ -64,8 +64,12 @@ export function createTileRenderer({ renderTile, show = () => {}, hide = () => {
             if (waiters[i].all ? !jobs.size && !queue.length : !missingVisible().length) waiters.splice(i, 1)[0].resolve();
         }
     }
-    function mount(entry) {
-        if (!mounted.has(entry.spec.key)) { show(entry.resource, entry.spec); mounted.add(entry.spec.key); }
+    function mount(entry, spec = entry.spec) {
+        if (!mounted.has(spec.key) || (isMounted && !isMounted(entry.resource, spec))) {
+            show(entry.resource, spec);
+        }
+        entry.spec = spec;
+        mounted.add(spec.key);
     }
     function evict(key) {
         const entry = cache.get(key);
@@ -92,7 +96,7 @@ export function createTileRenderer({ renderTile, show = () => {}, hide = () => {
             if (!reserve(spec)) continue;
             const job = { spec, generation, cancelled: false, task: null };
             try { job.task = renderTile(spec); }
-            catch (error) { failed.add(spec.key); onError(error); continue; }
+            catch (error) { failed.add(spec.key); onError(error, spec); continue; }
             jobs.set(spec.key, job); misses++;
             history.push({ key: spec.key, priority: spec.priority });
             if (history.length > 256) history.shift();
@@ -100,10 +104,11 @@ export function createTileRenderer({ renderTile, show = () => {}, hide = () => {
                 if (job.cancelled || job.generation !== generation) { releaseTile(job.task.resource); return; }
                 const entry = { spec, resource: job.task.resource, used: ++tick };
                 cache.set(spec.key, entry); cacheBytes += spec.bytes;
-                if (desired.has(spec.key)) mount(entry);
+                const currentSpec = desired.get(spec.key);
+                if (currentSpec) mount(entry, currentSpec);
             }, error => {
                 releaseTile(job.task.resource);
-                if (!job.cancelled) { failed.add(spec.key); onError(error); }
+                if (!job.cancelled) { failed.add(spec.key); onError(error, spec); }
             }).finally(() => {
                 jobs.delete(spec.key);
                 // A cancelled tile can have become visible again while cancellation settled.
@@ -131,7 +136,7 @@ export function createTileRenderer({ renderTile, show = () => {}, hide = () => {
         }
         for (const spec of desired.values()) {
             const entry = cache.get(spec.key);
-            if (entry) { hits++; entry.used = ++tick; mount(entry); }
+            if (entry) { hits++; entry.used = ++tick; mount(entry, spec); }
         }
         rebuild();
         for (const job of jobs.values()) {

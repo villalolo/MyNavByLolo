@@ -2,10 +2,12 @@ node_modules/
 runtime/chromium/
 runtime/wgrib2/
 runtime/arome/
+runtime/ign-satellite/
 runtime/meteo-france/
 /compte AROME.txt
 /token play.txt
 nav/notam-cache/
+/nav/poi/
 .env
 .env.*
 *.log

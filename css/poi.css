@@ -1,0 +1,49 @@
+.poiPanel { display: flex; flex-direction: column; gap: .75rem; min-width: 0; color: var(--text-color, #18202a); font: 14px/1.4 system-ui, sans-serif; }
+.poiPanel h2, .poiPanel h3, .poiPanel p { margin: 0; }
+.poiHeader, .poiToolbar, .poiFormActions, .poiTransfer { display: flex; align-items: center; gap: .5rem; }
+.poiHeader { justify-content: space-between; }
+.poiHeader p, .poiListItem > .poiSelect span { color: #5b6570; font-size: .82rem; }
+.poiToolbar { flex-wrap: wrap; }
+.poiToolbar input[type="search"] { flex: 1 1 10rem; min-width: 8rem; }
+.poiToolbar select { flex: 1 1 8rem; min-width: 7rem; }
+.poiGlobalToggle { white-space: nowrap; }
+.poiCategoryFilters { max-height: 7rem; overflow: auto; margin: 0; padding: .35rem .55rem .5rem; border: 1px solid #c7ced6; border-radius: .35rem; }
+.poiCategoryFilters legend { padding: 0 .25rem; font-size: .8rem; font-weight: 600; }
+.poiCategoryFilters > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .6rem; }
+.poiCategoryFilters label { display: flex; align-items: center; gap: .2rem; font-size: .8rem; }
+.poiStatus { min-height: 1.25em; color: #34495e; font-size: .85rem; }
+.poiList { display: flex; flex-direction: column; gap: .35rem; max-height: 22rem; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.poiListItem { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: .3rem; border: 1px solid #d5dbe1; border-radius: .35rem; padding: .35rem; }
+.poiListItem.isSelected { border-color: #1670ad; background: #eef7ff; }
+.poiListItem > .poiSelect { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow: hidden; border: 0; background: transparent; text-align: left; }
+.poiListItem > .poiSelect span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poiListItem button:not(.poiSelect) { padding: .3rem .4rem; font-size: .78rem; }
+.poiEmpty { padding: .6rem; color: #5b6570; text-align: center; }
+.poiDetails { border-left: 3px solid #1670ad; padding: .5rem .65rem; background: #f4f7fa; }
+.poiDetails h3 { margin-bottom: .3rem; }
+.poiDetails p { margin: .15rem 0; overflow-wrap: anywhere; }
+.poiForm { display: grid; gap: .55rem; padding: .65rem; border: 1px solid #c7ced6; border-radius: .4rem; }
+.poiForm[hidden] { display: none; }
+.poiForm label { display: grid; gap: .2rem; }
+.poiForm label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+.poiCoordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.poiForm input, .poiForm select, .poiForm textarea, .poiToolbar input, .poiToolbar select { box-sizing: border-box; width: 100%; min-width: 0; }
+.poiFormActions { justify-content: flex-start; }
+.poiImportButton { position: relative; overflow: hidden; cursor: pointer; }
+.poiImportButton input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.poiTransfer { justify-content: flex-end; }
+.poiCorridorControls { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; align-items: center; font-size: .82rem; }
+.poiCorridorControls label:first-child { display: flex; align-items: center; gap: .25rem; }
+.poiCorridorControls input[type="number"] { box-sizing: border-box; width: 5.5rem; margin-left: .35rem; }
+
+.poiOverlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+.poiMapMarker { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .2rem; max-width: 12rem; padding: .15rem .35rem .15rem .15rem; transform-origin: 0 0; border: 1px solid #4c2d00; border-radius: 1rem; background: #fff4c2; color: #211600; box-shadow: 0 1px 4px #0008; font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap; pointer-events: auto; cursor: pointer; }
+.poiMapMarkerGlyph { display: grid; flex: 0 0 1.35rem; width: 1.35rem; height: 1.35rem; place-items: center; border-radius: 50%; background: #e69d22; color: #16100a; font-size: .95rem; }
+.poiMapMarkerLabel { overflow: hidden; text-overflow: ellipsis; }
+.poiMapMarker.isSelected { outline: 3px solid #0878c9; outline-offset: 2px; z-index: 2; }
+#poiMapOverlay { z-index: 4; }
+#routeSatellitePoiOverlay { z-index: 4; }
+#aromePoiOverlay { z-index: 2; }
+#aromeBarbs { z-index: 3; }
+#aromeSatelliteOverlays .poiOverlay { z-index: 2; }
+#aromeSatelliteOverlays #aromeBarbs { z-index: 3; }

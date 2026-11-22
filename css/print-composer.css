@@ -5,6 +5,13 @@
 #printDocumentSelection legend { font-weight:bold; padding:0 8px; }
 #printDocumentSelection label { display:flex; align-items:center; gap:10px; margin:9px 0; cursor:pointer; }
 #printDocumentSelection input { width:16px; height:16px; }
+#printDocumentSelection .printMapAnnotations { margin:0 0 12px 26px; padding:8px 12px; border:1px solid var(--border); border-radius:var(--radius-control); }
+#printDocumentSelection .printMapAnnotations legend { color:var(--text-secondary); font-size:12px; font-weight:600; }
+#printDocumentSelection .printMapAnnotations label { margin:5px 0; font-size:13px; }
+#printDocumentSelection .printProfileChoice { margin-left:0; }
+#printFilterProfiles .printProfileOption { margin:9px 0 12px 24px; }
+#printFilterProfiles .printProfileOption > label { margin:0 0 6px; }
+#printFilterProfiles .printMapAnnotations { margin-left:26px; }
 .printComposerActions { display:flex; flex-wrap:wrap; gap:12px; margin:16px 0; }
 .printComposerActions button, #openPrintComposer { padding:8px 14px; cursor:pointer; }
 #printComposedDocuments { background:var(--accent); border-color:var(--accent); }

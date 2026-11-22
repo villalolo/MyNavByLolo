@@ -8,7 +8,7 @@ const {createAromeProvider,parsePublicRunResources,latestCompletePublicRun,lates
 const {PRESSURE_LEVELS,AROME_IP1_GROUPS,forecastGroupHours,forecastGroupInterval,forecastGroupUTCLabel,defaultForecastGroup,reconcileForecastGroupSelection,forecastHoursForGroups,nearestForecastHour}=require('../js/arome.mjs');
 const {downloadProgressLabel}=require('../js/arome.mjs');
 
-const runTime='2026-10-11T03:00:00Z';
+const runTime='2030-10-11T03:00:00Z';
 const groupNames=['00H06H','07H12H','13H18H','19H24H','25H30H','31H36H','37H42H','43H48H','49H51H'];
 const updateRequest=(groups,at=runTime)=>({runTime:new Date(at).toISOString(),groups});
 const groupHours=name=>{const [,from,to]=/^(\d+)H(\d+)H$/.exec(name);return Array.from({length:+to-+from+1},(_,i)=>+from+i);};
@@ -19,7 +19,7 @@ function dataset(names=groupNames,at=runTime) {
     }))};
 }
 const validGrib=()=>Buffer.concat([Buffer.from([0x47,0x52,0x49,0x42,0,0,0,2,0,0,0,0,0,0,0,20]),Buffer.from('7777')]);
-const inventoryFor=(name,stamp='2026101103')=>groupHours(name).flatMap(hour=>PRESSURE_LEVELS.flatMap(pressure=>['UGRD','VGRD'].map(field=>
+const inventoryFor=(name,stamp='2030101103')=>groupHours(name).flatMap(hour=>PRESSURE_LEVELS.flatMap(pressure=>['UGRD','VGRD'].map(field=>
     `1:0:d=${stamp}:${field}:${pressure} mb:${hour===0?'anl':`${hour} hour fcst`}:`))).join('\n');
 const waitJob=async(provider,id)=>{for(let i=0;i<1000;i++){const job=provider.job(id);if(['ready','error'].includes(job.state))return job;await new Promise(resolve=>setTimeout(resolve,5));}throw Error('job timeout');};
 
@@ -32,7 +32,7 @@ test('public catalogue selects the newest complete Météo-France AROME IP1 run'
     assert.equal(latestCompletePublicRun(catalog).runTime,new Date(runTime).toISOString());
     assert.equal(parsePublicRunResources(catalog)[0].groups.length,9);
     assert.equal(latestCompletePublicRun(dataset(groupNames.slice(0,8))),null);
-    const partialNewer=dataset(groupNames.slice(0,8),'2026-10-11T06:00:00Z');
+    const partialNewer=dataset(groupNames.slice(0,8),'2030-10-11T06:00:00Z');
     assert.equal(latestCompletePublicRun({organization:{slug:'meteo-france'},resources:[...partialNewer.resources,...dataset().resources]}).runTime,new Date(runTime).toISOString());
 });
 
@@ -45,8 +45,8 @@ test('all nine official groups map to their actual UTC validity intervals across
         assert.equal(Date.parse(interval.start),Date.parse(runTime)+group.firstHour*3600000);
         assert.equal(Date.parse(interval.end),Date.parse(runTime)+group.lastHour*3600000);
     }
-    assert.match(forecastGroupUTCLabel(runTime,'19H24H'),/11 OCT 2026 22:00–12 OCT 2026 03:00 UTC/);
-    assert.match(forecastGroupUTCLabel(runTime,'49H51H'),/13 OCT 2026 04:00–13 OCT 2026 06:00 UTC/);
+    assert.match(forecastGroupUTCLabel(runTime,'19H24H'),/11 OCT 2030 22:00–12 OCT 2030 03:00 UTC/);
+    assert.match(forecastGroupUTCLabel(runTime,'49H51H'),/13 OCT 2030 04:00–13 OCT 2030 06:00 UTC/);
     assert.match(forecastGroupUTCLabel('2026-12-31T23:00:00Z','07H12H'),/01 JAN 2027 06:00–01 JAN 2027 11:00 UTC/);
     assert.equal(forecastGroupInterval(runTime,'unsupported'),null);
 });
@@ -59,9 +59,9 @@ test('smart default selects the first group with a validity strictly after now a
     assert.equal(defaultForecastGroup(runTime,groups,time+24*3600000),'25H30H');
     assert.equal(defaultForecastGroup(runTime,groups,time+52*3600000),null);
     assert.deepEqual(reconcileForecastGroupSelection({runTime,groups,currentRunTime:null,now:time+6*3600000}),['07H12H']);
-    assert.deepEqual(reconcileForecastGroupSelection({runTime:'2026-10-11T06:00:00.000Z',groups,currentRunTime:runTime,
+    assert.deepEqual(reconcileForecastGroupSelection({runTime:'2030-10-11T06:00:00.000Z',groups,currentRunTime:runTime,
         selected:['19H24H'],edited:false,now:time+6*3600000}),['00H06H']);
-    assert.deepEqual(reconcileForecastGroupSelection({runTime:'2026-10-11T06:00:00.000Z',groups,currentRunTime:runTime,
+    assert.deepEqual(reconcileForecastGroupSelection({runTime:'2030-10-11T06:00:00.000Z',groups,currentRunTime:runTime,
         selected:['19H24H'],edited:true,now:time+6*3600000}),['19H24H']);
     assert.deepEqual(forecastHoursForGroups([{name:'07H12H'},{name:'19H24H'}]),[7,8,9,10,11,12,19,20,21,22,23,24]);
     assert.equal(nearestForecastHour([7,8,19,20],8),8);
@@ -163,7 +163,7 @@ test('failed package validation preserves the previous active manifest and remov
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'arome-public-invalid-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
     const directory=path.join(root,'runtime','arome'),kept=path.join(directory,'cache','public-runs','known-good');await fs.mkdir(kept,{recursive:true});
     await fs.writeFile(path.join(kept,'00H06H.grib2'),validGrib());
-    const active=path.join(directory,'active-public-run.json'),prior={version:1,runTime:'2026-10-10T03:00:00.000Z',directory:path.relative(root,kept),packages:[{name:'00H06H',file:'00H06H.grib2',bytes:20}]},before=JSON.stringify(prior);
+    const active=path.join(directory,'active-public-run.json'),prior={version:1,runTime:'2030-10-10T03:00:00.000Z',directory:path.relative(root,kept),packages:[{name:'00H06H',file:'00H06H.grib2',bytes:20}]},before=JSON.stringify(prior);
     await fs.writeFile(active,before);
     const provider=createAromeProvider({root,runner:async()=>'',fetchImpl:async(url)=>String(url).includes('data.gouv.fr')?Response.json(dataset()):new Response(validGrib(),{headers:{'content-length':'20'}})});
     const {jobId}=provider.update(updateRequest(['00H06H'])),job=await waitJob(provider,jobId);
@@ -231,6 +231,107 @@ test('selected cached group is copied safely without another object download and
     assert.equal(await fs.stat(path.join(root,priorDir,'00H06H.grib2')).then(s=>s.isFile()),true);
 });
 
+test('mixed cached and missing selections estimate and progress only the missing transfer',async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'arome-public-mixed-progress-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    let objectRequests=0;
+    const provider=createAromeProvider({root,runner:async(_root,args)=>{const name=/([0-9]{2,3}H[0-9]{2,3}H)\.grib2/.exec(args[0])?.[1];return inventoryFor(name);},
+        fetchImpl:async url=>{if(String(url).includes('data.gouv.fr'))return Response.json(dataset());objectRequests++;
+            return new Response(new ReadableStream({start(controller){controller.enqueue(validGrib().subarray(0,10));setTimeout(()=>{controller.enqueue(validGrib().subarray(10));controller.close();},60);}}),{headers:{'content-length':'20'}});}});
+    const first=await waitJob(provider,provider.update(updateRequest(['00H06H','07H12H'])).jobId);assert.equal(first.state,'ready');
+    const next=provider.update(updateRequest(['00H06H','13H18H']));let observed;
+    for(let i=0;i<300;i++){const job=provider.job(next.jobId);if(job.state==='downloading'){observed=job;break;}await new Promise(resolve=>setTimeout(resolve,2));}
+    assert.ok(observed);assert.equal(observed.fileIndex,1);assert.equal(observed.fileCount,1);assert.equal(observed.fileName,'13H18H');
+    assert.equal(observed.overallTotalBytes,20);assert.equal(objectRequests,3);
+    const result=await waitJob(provider,next.jobId);assert.equal(result.state,'ready');
+    assert.equal(result.result.availableGroups.find(group=>group.name==='00H06H').status,'downloaded');
+});
+
+test('cleanup expires only validated managed IP1 groups at final validity plus three hours',async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'arome-expiry-cleanup-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const run='2026-10-11T03:00:00.000Z',at=Date.parse(run)+12*3600000,uuid='00000000-0000-4000-8000-000000000001';
+    const runId=`${run.replace(/[-:.TZ]/g,'')}-${uuid}`,runDir=path.join(root,'runtime','arome','cache','public-runs',runId);
+    await fs.mkdir(runDir,{recursive:true});
+    for(const name of ['00H06H','07H12H'])await fs.writeFile(path.join(runDir,`${name}.grib2`),validGrib());
+    const activePath=path.join(root,'runtime','arome','active-public-run.json');
+    await fs.writeFile(activePath,JSON.stringify({version:1,runTime:run,directory:path.relative(root,runDir),packages:['00H06H','07H12H'].map(name=>({name,file:`${name}.grib2`,bytes:20}))}));
+    const cache=path.join(root,'runtime','arome','cache');await fs.mkdir(cache,{recursive:true});
+    const legacyName=`AROME_0.025_IP1_${run.replace(/[-:.]/g,'')}_00H06H.grib2`,legacy=path.join(cache,legacyName);
+    await fs.writeFile(legacy,validGrib());await fs.writeFile(legacy+'.json',JSON.stringify({bytes:20}));
+    await fs.writeFile(path.join(cache,'keep-user-file.txt'),'preserve');
+    const staging=path.join(root,'runtime','arome','cache','public-runs','.staging-incomplete');await fs.mkdir(staging,{recursive:true});
+    await fs.writeFile(path.join(staging,'00H06H.grib2'),validGrib());
+    const unmanaged=path.join(root,'runtime','arome','cache','public-runs','manually-created');await fs.mkdir(unmanaged,{recursive:true});
+    await fs.writeFile(path.join(unmanaged,'00H06H.grib2'),validGrib());
+    const unverifiableRun='2026-10-10T03:00:00.000Z';
+    const unverifiable=path.join(root,'runtime','arome','cache','public-runs',`${unverifiableRun.replace(/[-:.TZ]/g,'')}-00000000-0000-4000-8000-000000000003`);
+    await fs.mkdir(unverifiable,{recursive:true});await fs.writeFile(path.join(unverifiable,'00H06H.grib2'),validGrib());
+    const runner=async(_root,args)=>{const name=/([0-9]{2,3}H[0-9]{2,3}H)\.grib2/.exec(args[0])?.[1];return inventoryFor(name,'2026101103');};
+    const provider=createAromeProvider({root,now:()=>at,runner});
+    const before=await provider.discover();assert.deepEqual(before.forecastHours,[12]);
+    const result=await provider.cleanup();assert.deepEqual(result,{removed:2,busy:0});
+    const manifest=JSON.parse(await fs.readFile(activePath,'utf8'));
+    assert.deepEqual(manifest.packages.map(item=>item.name),['07H12H']);
+    await assert.rejects(fs.stat(path.join(runDir,'00H06H.grib2')),{code:'ENOENT'});
+    assert.equal((await fs.stat(path.join(runDir,'07H12H.grib2'))).size,20);
+    await assert.rejects(fs.stat(legacy),{code:'ENOENT'});await assert.rejects(fs.stat(legacy+'.json'),{code:'ENOENT'});
+    assert.equal(await fs.readFile(path.join(cache,'keep-user-file.txt'),'utf8'),'preserve');
+    assert.equal((await fs.stat(path.join(staging,'00H06H.grib2'))).size,20);
+    assert.equal((await fs.stat(path.join(unmanaged,'00H06H.grib2'))).size,20);
+    assert.equal((await fs.stat(path.join(unverifiable,'00H06H.grib2'))).size,20,'unverifiable GRIB metadata must prevent deletion');
+    const staleSourceJob=provider.start({runTime:before.runTime,sourceId:before.sourceId,forecastHour:12,pressureHpa:850,route:[{lat:43.5,lon:3.5}]});
+    const staleSourceResult=await waitJob(provider,staleSourceJob.jobId);
+    assert.equal(staleSourceResult.error.code,'EXTRACTION_FAILED','unexpired groups must remain addressable by an open panel source id after cleanup');
+    assert.deepEqual((await provider.discover()).forecastHours,[12]);
+});
+
+test('cleanup manifest failures preserve references and busy expired files are skipped',async t=>{
+    const makeFixture=async prefix=>{
+        const root=await fs.mkdtemp(path.join(os.tmpdir(),prefix));
+        const run='2030-10-11T03:00:00.000Z',at=Date.parse(run)+9*3600000;
+        const runDir=path.join(root,'runtime','arome','cache','public-runs',`${run.replace(/[-:.TZ]/g,'')}-00000000-0000-4000-8000-000000000004`);
+        await fs.mkdir(runDir,{recursive:true});const file=path.join(runDir,'00H06H.grib2');await fs.writeFile(file,validGrib());
+        const active=path.join(root,'runtime','arome','active-public-run.json');
+        const manifest={version:1,runTime:run,directory:path.relative(root,runDir),packages:[{name:'00H06H',file:'00H06H.grib2',bytes:20}]};
+        const before=JSON.stringify(manifest);await fs.writeFile(active,before);
+        return {root,run,at,file,active,before,runner:async(_root,args)=>inventoryFor(/([0-9]{2,3}H[0-9]{2,3}H)\.grib2/.exec(args[0])?.[1],'2030101103')};
+    };
+    const failed=await makeFixture('arome-cleanup-manifest-failure-');t.after(()=>fs.rm(failed.root,{recursive:true,force:true}));
+    const failedProvider=createAromeProvider({...failed,now:()=>failed.at,renameImpl:async(source,destination)=>{
+        if(destination===failed.active)throw Object.assign(new Error('manifest switch denied'),{code:'EIO'});
+        return fs.rename(source,destination);
+    }});
+    await assert.rejects(failedProvider.cleanup(),{code:'EIO'});
+    assert.equal(await fs.readFile(failed.active,'utf8'),failed.before);assert.equal((await fs.stat(failed.file)).size,20);
+
+    const busy=await makeFixture('arome-cleanup-busy-file-');t.after(()=>fs.rm(busy.root,{recursive:true,force:true}));
+    const busyProvider=createAromeProvider({...busy,now:()=>busy.at,unlinkImpl:async()=>{throw Object.assign(new Error('file busy'),{code:'EBUSY'});}});
+    assert.deepEqual(await busyProvider.cleanup(),{removed:0,busy:1});
+    assert.deepEqual(JSON.parse(await fs.readFile(busy.active,'utf8')).packages,[]);
+    assert.equal((await fs.stat(busy.file)).size,20);
+});
+
+test('catalogue marks local groups and filters the slider to the current UTC hour and later',async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'arome-expiry-availability-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const at=Date.parse(runTime)+10*3600000,runId=`${new Date(runTime).toISOString().replace(/[-:.TZ]/g,'')}-00000000-0000-4000-8000-000000000002`;
+    const runDir=path.join(root,'runtime','arome','cache','public-runs',runId);await fs.mkdir(runDir,{recursive:true});
+    for(const name of ['00H06H','07H12H'])await fs.writeFile(path.join(runDir,`${name}.grib2`),validGrib());
+    await fs.writeFile(path.join(runDir,'13H18H.grib2'),Buffer.from('invalid package'));
+    await fs.writeFile(path.join(root,'runtime','arome','active-public-run.json'),JSON.stringify({version:1,runTime,directory:path.relative(root,runDir),
+        packages:['00H06H','07H12H'].map(name=>({name,file:`${name}.grib2`,bytes:20}))}));
+    const runner=async(_root,args)=>inventoryFor(/([0-9]{2,3}H[0-9]{2,3}H)\.grib2/.exec(args[0])?.[1]);
+    const provider=createAromeProvider({root,now:()=>at,runner,fetchImpl:async()=>Response.json(dataset())});
+    const catalog=await provider.discover();assert.deepEqual(catalog.forecastHours,[10,11,12]);
+    const options=await provider.discoverRemote(true);
+    assert.equal(options.groups.find(group=>group.name==='00H06H').status,'expired');
+    assert.equal(options.groups.find(group=>group.name==='07H12H').status,'downloaded');
+    assert.equal(options.groups.find(group=>group.name==='13H18H').status,'invalid');
+    let objectRequests=0;
+    const expiredProvider=createAromeProvider({root:path.join(root,'expired-request'),now:()=>at,runner,
+        fetchImpl:async url=>{if(String(url).includes('data.gouv.fr'))return Response.json(dataset());objectRequests++;return new Response(validGrib());}});
+    const rejected=expiredProvider.update(updateRequest(['00H06H']));
+    assert.equal((await waitJob(expiredProvider,rejected.jobId)).error.code,'GROUP_EXPIRED');assert.equal(objectRequests,0);
+});
+
 test('selection request must be nonempty, unique, known, bounded, and use a valid run timestamp',async t=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'arome-public-selection-validation-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
     const provider=createAromeProvider({root});
@@ -256,7 +357,7 @@ test('failed active-manifest switch preserves the prior usable dataset and remov
     const priorDirectory=path.join(ar,'cache','public-runs','known-good');await fs.mkdir(priorDirectory,{recursive:true});
     await fs.writeFile(path.join(priorDirectory,'00H06H.grib2'),validGrib());
     const activeFile=path.join(ar,'active-public-run.json');
-    const prior={version:1,runTime:'2026-10-10T03:00:00.000Z',directory:path.relative(root,priorDirectory),packages:[{name:'00H06H',file:'00H06H.grib2',bytes:20}]};
+    const prior={version:1,runTime:'2030-10-10T03:00:00.000Z',directory:path.relative(root,priorDirectory),packages:[{name:'00H06H',file:'00H06H.grib2',bytes:20}]};
     const priorText=JSON.stringify(prior);await fs.writeFile(activeFile,priorText);
     const renameImpl=async(source,destination)=>{
         if(destination===activeFile)throw Object.assign(new Error('simulated manifest activation failure'),{code:'EIO'});
@@ -281,6 +382,9 @@ test('opening the local AROME catalogue does not fetch or start a public downloa
     assert.doesNotMatch(activePath,/loadDownloadOptions|download-options/);
     assert.match(view,/el\('aromeLoadPeriods'\)\.addEventListener\('click',loadDownloadOptions\)/);
     assert.match(view,/checkbox\.type='checkbox';checkbox\.value=group\.name/);
+    assert.match(view,/checkbox\.disabled=group\.status==='expired'/);
+    assert.match(view,/selectedGroup\?\.status==='downloaded'/);
+    assert.match(view,/expired:'Expiré'/);
     assert.match(view,/filter\(input=>input\.checked\)\.map\(input=>input\.value\)/);
 });
 
@@ -308,9 +412,11 @@ test('HTTP download-options endpoint exposes sanitized available groups and upda
     await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
     const origin=`http://127.0.0.1:${provider.address().port}`;
     t.after(async()=>{await new Promise(resolve=>{provider.close(resolve);provider.closeAllConnections();});});
+    const cleanup=await fetch(origin+'/api/arome/cleanup',{method:'POST'});assert.equal(cleanup.status,200);assert.deepEqual(await cleanup.json(),{removed:0,busy:0});assert.deepEqual(fetched,[]);
     const optionsResponse=await fetch(origin+'/api/arome/download-options?refresh=1');assert.equal(optionsResponse.status,200);
     const options=await optionsResponse.json();assert.equal(options.runTime,new Date(runTime).toISOString());assert.equal(options.groups.length,9);
     assert.equal(JSON.stringify(options).includes('meteofrance-pnt'),false);assert.equal(options.groups[0].name,'00H06H');
+    assert.ok(options.groups.every(group=>group.status==='not-downloaded'));
     const update=await fetch(origin+'/api/arome/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(updateRequest(['07H12H','19H24H']))});
     assert.equal(update.status,202);const {jobId}=await update.json();let job;
     for(let i=0;i<200;i++){job=await(await fetch(`${origin}/api/arome/jobs/${jobId}`)).json();if(['ready','error'].includes(job.state))break;await new Promise(resolve=>setTimeout(resolve,5));}

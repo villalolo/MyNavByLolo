@@ -194,7 +194,7 @@ test('printed navigation HTML defines only the requested left columns before unc
     assert.doesNotMatch(heading, /<th scope="col">(?:RV|CV|CM)<br>/);
     assert.doesNotMatch(heading, /(?:Branche|Cumul|Temps branche)/);
     const print = html.match(/<section id="navigationPrintSheet"[\s\S]*?<\/section>/)[0];
-    assert.doesNotMatch(print, /(?:<dt>Fb|Fv moyen|<dt>Consommation|Distance totale|>VS<|class="printSpeed")/);
+    assert.doesNotMatch(print, /(?:Fv moyen|<dt>Consommation|Distance totale|>VS<|class="printSpeed")/);
     assert.equal((print.match(/<col class=/g) || []).length, 10);
     assert.equal((heading.match(/<th scope=/g) || []).length, 10);
     assert.equal((html.match(/class="navigationPrintTable"/g) || []).length, 1);
@@ -210,7 +210,7 @@ test('compact print labels and removed blocks leave application labels intact', 
     const print = html.match(/<section id="navigationPrintSheet"[\s\S]*?<\/section>/)[0];
     const labels = [...print.matchAll(/<dt>(.*?)<\/dt>/g)].map(match => match[1]);
     assert.deepEqual(labels, ['Immatriculation', 'TAS', 'Navigation :', 'Vent :', 'Dm',
-        'Carburant total consommé', 'Devis carburant', 'Poids dispo']);
+        'Carburant total consommé', 'Devis carburant', 'Poids dispo', 'Fb (min/Nm)', 'Fb (min/Km)']);
     assert.doesNotMatch(print, /printAircraftName|printAircraftBlock|printTime|printNavigationNote|Vent météorologique|Route vraie :/);
     assert.match(print, />E95\(l\)<\/th>/);
     assert.doesNotMatch(print, /Carburant consommé/);
@@ -332,10 +332,15 @@ test("static allowlist serves required assets, JavaScript MIME types and HEAD", 
         "index.html": "text/html", "css/style.css": "text/css", "js/app.js": "text/javascript",
         "maps/marseille-2026.pdf": "application/pdf", "maps/marseille-2026.calibration.json": "application/json",
         "js/viewport-render.mjs": "text/javascript", "js/waypoint-order.mjs": "text/javascript",
+        "js/map-context-geo.mjs": "text/javascript",
         "js/pdf-content-filter.mjs": "text/javascript", "js/navigation-sheet.mjs": "text/javascript",
         "js/fuel-plan.mjs": "text/javascript",
         "js/wind-navigation.mjs": "text/javascript", "js/sidebar-domains.mjs": "text/javascript",
         "js/waypoint-altitude.mjs": "text/javascript",
+        "js/poi-model.mjs": "text/javascript", "js/poi-view.mjs": "text/javascript",
+        "js/poi-overlay.mjs": "text/javascript", "js/poi-corridor.mjs": "text/javascript",
+        "js/poi-projection.mjs": "text/javascript", "css/poi.css": "text/css",
+        "js/poi-map-readiness.mjs": "text/javascript",
         "node_modules/pdfjs-dist/build/pdf.mjs": "text/javascript",
         "node_modules/pdfjs-dist/build/pdf.worker.mjs": "text/javascript"
     };
@@ -686,6 +691,8 @@ test('Fv moyen calculation remains available with effective route times, units a
             name: '', waypoints: points, speedKt: ui.context.canonicalSpeedKt, distanceUnit: unit
         }, ui.context.formatFlightTime).averageWindFactor;
         assert.equal(factor, `${(minutes / distance / (unit === 'km' ? 1.852 : 1)).toFixed(3)} min/${unit}`);
+        assert.equal(ui.element('printBaseFactorNm').textContent, (minutes / distance).toFixed(3));
+        assert.equal(ui.element('printBaseFactorKm').textContent, (minutes / distance / 1.852).toFixed(3));
         assert.ok(ui.element('printWaypointRows').children.filter(row => row.className.includes("navigationWaypointRow")).every(row => row.children.length === 8));
         return { minutes, factor };
     };
@@ -1055,6 +1062,10 @@ test("round-trip worksheet shares fuel and mass with NavLog and restores one-way
     const one = check();
     ui.element("includeReturnFuel").checked = true; ui.element("includeReturnFuel").handlers.change();
     const round = check(); assert.equal(round.fuelContext.plan.returnTaxiFuelL, 3);
+    const roundTripDistanceNm = ui.context.waypoints.slice(1).reduce((sum, point) => sum + point.legDistance, 0) * 2;
+    const roundTripMinutes = (round.fuelContext.outboundTimeHours + round.fuelContext.returnTimeHours) * 60;
+    assert.equal(ui.element("printBaseFactorNm").textContent, (roundTripMinutes / roundTripDistanceNm).toFixed(3));
+    assert.equal(ui.element("printBaseFactorKm").textContent, (roundTripMinutes / (roundTripDistanceNm * 1.852)).toFixed(3));
     const liters = round.fuelContext.plan.fuelDepartureL;
     toggleReturn(ui, true); assert.equal(check().fuelContext.plan.fuelDepartureL, liters);
     toggleReturn(ui, false);

@@ -43,9 +43,9 @@ function fixture({ reverse = false, tas = 80, wind = 10, dm = 2, rate = 18, incl
     return { options, model: buildCalculationWorksheet(options, formatTime) };
 }
 
-test("Calculs is immediately after Carte with central worksheet and compact print context", () => {
+test("Calculs follows the map domains with central worksheet and compact print context", () => {
     const html = fs.readFileSync("index.html", "utf8");
-    assert.match(html, /data-domain="carte"[^\n]*\n\s*<button[^>]*data-domain="calculs"/);
+    assert.match(html, /data-domain="carte"[^\n]*\n\s*<button[^>]*data-domain="poi"[^\n]*\n\s*<button[^>]*data-domain="calculs"/);
     assert.match(html, /id="calculsPanel"[\s\S]*id="openPrintComposer"/);
     assert.match(html, /<main id="viewer">[\s\S]*<section id="calculationsView"/);
 });
@@ -184,4 +184,20 @@ test("worksheet print clones only the calculation document with unconstrained mu
     assert.match(css, /A4 portrait/); assert.match(css, /overflow: visible/);
     assert.match(css, /break-inside: avoid/); assert.match(css, /break-after: avoid/);
     assert.doesNotMatch(css, /max-height|scale\(|overflow:\s*hidden/);
+});
+test("worksheet marks navigation and fuel sections independently without changing their values", () => {
+    const doc = { createElement(tag) { return { tag, children:[], dataset:{}, ownerDocument:doc, textContent:"",
+        appendChild(child) { this.children.push(child); return child; }, replaceChildren() { this.children=[]; } }; } };
+    const container=doc.createElement("article"), model=fixture().model;
+    renderCalculationWorksheet(container,model);
+    const all=[]; const visit=node=>{all.push(node);for(const child of node.children)visit(child);}; visit(container);
+    const navigation=all.filter(node=>node.dataset.calculationPrintSection==="navigation");
+    const fuel=all.filter(node=>node.dataset.calculationPrintSection==="fuel");
+    const textOf=node=>`${node.textContent}${node.children.map(textOf).join("")}`;
+    assert.ok(navigation.some(node=>textOf(node).includes("CALCULS DE NAVIGATION")));
+    assert.ok(navigation.some(node=>textOf(node).includes("TOTAL NAVIGATION")));
+    assert.ok(fuel.some(node=>textOf(node).includes("DEVIS CARBURANT")));
+    assert.ok(fuel.some(node=>textOf(node).includes("MASSE AU DÉCOLLAGE")));
+    assert.equal(model.legs[0].timeHours,model.waypoints[1].legTimeHours);
+    assert.equal(model.fuelContext.plan.fuelDepartureL,calculateFuelPlan(model.fuelContext).fuelDepartureL);
 });

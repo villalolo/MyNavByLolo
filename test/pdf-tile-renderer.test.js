@@ -138,3 +138,51 @@ test('visible gaps preempt speculative work, obsolete queue drops, clear handles
     assert.equal(renderer.diagnostics().cacheBytes, 0);
     assert.ok(tasks.every(t => t.resource.width === 0));
 });
+test('render failures report the active view layer to the shared renderer host', async () => {
+    const errors=[],renderer=m.createTileRenderer({renderTile(){throw new Error('paint failed');},onError:(error,spec)=>errors.push([error.message,spec.layer])});
+    renderer.update(view({layer:'arome'}));await renderer.waitForIdle();
+    assert.ok(errors.length>0);assert.ok(errors.every(([message,layer])=>message==='paint failed'&&layer==='arome'));
+});
+
+test('same-profile cached tiles reparent across ROUTE and AROME without duplicate rendering', async () => {
+    const routeHost={children:[]},aromeHost={children:[]},rendered=[];
+    const hostFor=spec=>spec.layer==='arome'?aromeHost:routeHost;
+    const renderer=m.createTileRenderer({ring:0,
+        renderTile(spec){rendered.push(spec);return {resource:{width:spec.renderWidth,height:spec.renderHeight,parentNode:null},promise:Promise.resolve()};},
+        show(resource,spec){
+            const next=hostFor(spec);
+            if(resource.parentNode===next)return;
+            resource.parentNode?.children.splice(resource.parentNode.children.indexOf(resource),1);
+            next.children.push(resource);resource.parentNode=next;
+        },
+        hide(resource){
+            const parent=resource.parentNode;
+            if(parent)parent.children.splice(parent.children.indexOf(resource),1);
+            resource.parentNode=null;
+        },
+        isMounted:(resource,spec)=>resource.parentNode===hostFor(spec)
+    });
+    const sameTile={...view(),width:512,height:512,clientWidth:512,clientHeight:512,filterKey:'pdf-profile:carte-SIA'};
+    const flush=async layer=>{renderer.update({...sameTile,layer});await renderer.waitForIdle();};
+    await flush('route');
+    const resource=routeHost.children[0];
+    assert.ok(resource);assert.equal(aromeHost.children.length,0);
+    await flush('arome');
+    assert.equal(aromeHost.children[0],resource);assert.equal(routeHost.children.length,0);
+    await flush('route');
+    assert.equal(routeHost.children[0],resource);assert.equal(aromeHost.children.length,0);
+    assert.equal(rendered.length,1,'identical PDF profile tiles should be reused, not redrawn');
+    assert.equal(renderer.diagnostics().cacheBytes,resource.width*resource.height*4);
+});
+
+test('different PDF profile signatures render and retain distinct cached tiles', async () => {
+    const f=fixture();
+    await f.update(view({filterKey:'pdf-profile:carte-SIA'}));
+    const sia=f.resources[0];
+    await f.update(view({filterKey:'pdf-profile:carte-sans-aero'}));
+    assert.equal(f.rendered.length,2);
+    assert.notEqual(f.resources[1],sia);
+    assert.equal(f.renderer.diagnostics().cacheCount,2);
+    await f.update(view({filterKey:'pdf-profile:carte-SIA'}));
+    assert.equal(f.rendered.length,2,'returning to a profile should reuse its own cached tile');
+});

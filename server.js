@@ -10,6 +10,9 @@ const { isValidAltitudeReference, isValidWaypointQnh, waypointQnh } = require(".
 const { fetchSofiaRouteNotams } = require("./js/server/sofia-notam-provider.cjs");
 const { createAromeProvider, safeError: aromeError } = require("./js/server/arome-provider.cjs");
 const { createMeteoFranceAuthenticator } = require("./js/server/meteo-france-auth.cjs");
+const { SOURCE: IGN_SOURCE, validateTile: validateIgnTile, createIgnTileCache } = require("./js/server/ign-tile-cache.cjs");
+const { createOfflinePreparation } = require("./js/server/ign-offline-corridor.cjs");
+const { registerPoiApi } = require("./js/server/poi-api.cjs");
 
 const MAX_BODY = 1024 * 1024;
 const FORMAT = "mynavai-route";
@@ -19,9 +22,17 @@ const PDF_FILTER_SUBGROUPS = Object.freeze(["image-tiles", "image-large", "vecto
     "vector-red", "vector-green", "vector-other", "text-neutral", "text-blue-green", "text-warm"]);
 const STATIC_FILES = new Map([
     ["/js/arome.mjs", ["js/arome.mjs", "text/javascript; charset=utf-8"]],
-    ["/js/arome-api-key.mjs", ["js/arome-api-key.mjs", "text/javascript; charset=utf-8"]],
     ["/js/arome-view.mjs", ["js/arome-view.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/geographic-map.mjs", ["js/geographic-map.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/satellite-map.mjs", ["js/satellite-map.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-model.mjs", ["js/poi-model.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-view.mjs", ["js/poi-view.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-overlay.mjs", ["js/poi-overlay.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-corridor.mjs", ["js/poi-corridor.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-projection.mjs", ["js/poi-projection.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/poi-map-readiness.mjs", ["js/poi-map-readiness.mjs", "text/javascript; charset=utf-8"]],
     ["/css/arome.css", ["css/arome.css", "text/css; charset=utf-8"]],
+    ["/css/poi.css", ["css/poi.css", "text/css; charset=utf-8"]],
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/css/style.css", ["css/style.css", "text/css; charset=utf-8"]],
@@ -31,6 +42,9 @@ const STATIC_FILES = new Map([
     ["/js/map-print.mjs", ["js/map-print.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-drag.mjs", ["js/waypoint-drag.mjs", "text/javascript; charset=utf-8"]],
     ["/js/map-interaction.mjs", ["js/map-interaction.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/map-context-geo.mjs", ["js/map-context-geo.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/route-map-background.mjs", ["js/route-map-background.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/route-map-viewport.mjs", ["js/route-map-viewport.mjs", "text/javascript; charset=utf-8"]],
     ["/js/map-measurement.mjs", ["js/map-measurement.mjs", "text/javascript; charset=utf-8"]],
     ["/js/route-time-markers.mjs", ["js/route-time-markers.mjs", "text/javascript; charset=utf-8"]],
     ["/js/geography.mjs", ["js/geography.mjs", "text/javascript; charset=utf-8"]],
@@ -475,6 +489,30 @@ function checkedPath(root, relative, allowMissing = false) {
     return current;
 }
 
+function listRouteMaps(root) {
+    return [...STATIC_FILES.entries()].filter(([url, asset]) => url.startsWith("/maps/") && url.toLowerCase().endsWith(".pdf"))
+        .flatMap(([url, asset]) => {
+            try {
+                const target = checkedPath(root, asset[0]);
+                const stat = fs.statSync(target);
+                if (!stat.isFile()) return [];
+                const calibrationUrl = url.replace(/\.pdf$/i, ".calibration.json");
+                const calibrationAsset = STATIC_FILES.get(calibrationUrl);
+                let page = 1, calibrated = false;
+                if (calibrationAsset) {
+                    try {
+                        const calibrationPath = checkedPath(root, calibrationAsset[0]);
+                        const parsed = parseCalibration(JSON.parse(fs.readFileSync(calibrationPath, "utf8")));
+                        page = parsed.document.page;
+                        calibrated = Boolean(parsed.transform);
+                    } catch { /* Display remains available when its calibration is missing or invalid. */ }
+                }
+                return [{ id: url, name: path.basename(asset[0], path.extname(asset[0])), url,
+                    page, bytes: stat.size, calibrated }];
+            } catch { return []; }
+        });
+}
+
 function ensureRouteDirectory(root) {
     for (const relative of ["nav", "nav/saved-routes"]) {
         const target = checkedPath(root, relative, true);
@@ -605,7 +643,7 @@ function json(res, status, data) {
     res.end(JSON.stringify(data));
 }
 
-function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchImpl, aromeRunner } = {}) {
+function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchImpl, aromeRunner, ignFetchImpl, ignCachePath } = {}) {
     root = fs.realpathSync(root);
     const meteoAuth = meteoFranceAuthenticator || createMeteoFranceAuthenticator({ root });
     const arome = createAromeProvider({ root, ...(aromeFetchImpl ? { fetchImpl: aromeFetchImpl } : {}), ...(aromeRunner ? { runner: aromeRunner } : {}) });
@@ -631,7 +669,13 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
     ensureRouteDirectory(root);
     ensureAircraftDirectory(root);
     ensurePdfFilterProfileDirectory(root);
-    return http.createServer(async (req, res) => {
+    let ignCache;
+    const getIgnCache = () => ignCache ??= createIgnTileCache({ root, ...(ignCachePath ? { cachePath: ignCachePath } : {}), ...(ignFetchImpl ? { fetchImpl: ignFetchImpl } : {}),
+        limitBytes: Number(process.env.MYNAV_IGN_CACHE_LIMIT_BYTES) || undefined });
+    let ignOffline;
+    const getIgnOffline = () => ignOffline ??= createOfflinePreparation({ cache: getIgnCache() });
+    const poiApi = registerPoiApi({ root });
+    const server = http.createServer(async (req, res) => {
         res.setHeader("X-Content-Type-Options", "nosniff");
         try {
             // Local-only host/origin checks also prevent cross-site requests and DNS rebinding.
@@ -645,6 +689,58 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
             catch { fail(400, "URL invalide"); }
             if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
                 fail(400, "Chemin interdit");
+            }
+            if (await poiApi.handle(req, res)) return;
+            if (pathname === "/api/ign/status") {
+                if (req.method !== "GET") fail(405, "Méthode non autorisée");
+                return json(res, 200, { source: IGN_SOURCE, ...getIgnCache().usage() });
+            }
+            if (pathname === "/api/ign/refresh") {
+                if (req.method !== "POST") fail(405, "Méthode non autorisée");
+                const body = await readBody(req);
+                if (!object(body) || Object.keys(body).some(key => key !== "tiles") || !Array.isArray(body.tiles))
+                    fail(422, "Liste de tuiles visible invalide");
+                try { return json(res, 200, await getIgnCache().refreshVisible(body.tiles)); }
+                catch (error) { return json(res, error.code === "INVALID_TILES" ? 422 : 503, { error: { code: error.code || "IGN_REFRESH_FAILED", message: error.message } }); }
+            }
+            if (pathname === "/api/ign/offline/estimate" || pathname === "/api/ign/offline/coverage" || pathname === "/api/ign/offline/start") {
+                if (req.method !== "POST") fail(405, "Méthode non autorisée");
+                const body = await readBody(req);
+                if (!object(body) || Object.keys(body).some(key => !["route","corridorKm","zooms"].includes(key))) fail(422, "Préparation satellite invalide");
+                try {
+                    const operation=getIgnOffline();
+                    if(pathname.endsWith("/estimate"))return json(res,200,await operation.estimate(body));
+                    if(pathname.endsWith("/coverage"))return json(res,200,await operation.coverage(body));
+                    return json(res,202,operation.start(body));
+                } catch(error) {
+                    const status=["INVALID_ROUTE","INVALID_WIDTH","INVALID_ZOOMS","ROUTE_TOO_WIDE","TOO_MANY_TILES"].includes(error.code)?422:error.code==="JOB_ACTIVE"?409:503;
+                    return json(res,status,{error:{code:error.code||"OFFLINE_PREPARATION_FAILED",message:error.message}});
+                }
+            }
+            if(pathname==="/api/ign/offline/status") {
+                if(req.method!=="GET")fail(405,"Méthode non autorisée");
+                return json(res,200,getIgnOffline().status()||{state:"idle"});
+            }
+            if(pathname.match(/^\/api\/ign\/offline\/(pause|resume|cancel)$/)) {
+                if(req.method!=="POST")fail(405,"Méthode non autorisée");
+                const action=pathname.split("/").at(-1),operation=getIgnOffline();
+                return json(res,200,operation[action]()||{state:"idle"});
+            }
+            const ignTileMatch = pathname.match(/^\/api\/ign\/tiles\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})$/);
+            if (ignTileMatch) {
+                if (req.method !== "GET" && req.method !== "HEAD") fail(405, "Méthode non autorisée");
+                const tile = { z: Number(ignTileMatch[1]), x: Number(ignTileMatch[2]), y: Number(ignTileMatch[3]) };
+                if (!validateIgnTile(tile.z, tile.x, tile.y)) fail(422, "Coordonnées de tuile WMTS invalides");
+                try {
+                    const result = await getIgnCache().retrieve(tile);
+                    res.writeHead(200, { "Content-Type": IGN_SOURCE.format, "Content-Length": result.data.length,
+                        "Cache-Control": "no-store", "X-IGN-Cache": result.cached ? "hit" : "stored" });
+                    return req.method === "HEAD" ? res.end() : res.end(result.data);
+                } catch (error) {
+                    const statusCode = error.code === "CACHE_LIMIT" ? 507 : error.code === "INVALID_TILE" ? 422 : 503;
+                    res.setHeader("X-IGN-Cache", error.code === "CACHE_LIMIT" ? "limit" : "miss");
+                    return json(res, statusCode, { error: { code: error.code || "IGN_TILE_UNAVAILABLE", message: error.message } });
+                }
             }
             if (pathname.startsWith("/api/arome/")) {
                 try {
@@ -683,9 +779,10 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
                         }
                     }
                     if (pathname === "/api/arome/catalog" && req.method === "GET") return json(res, 200, await arome.discover(new URL(req.url, "http://localhost").searchParams.get("refresh") === "1"));
+                    if (pathname === "/api/arome/cleanup" && req.method === "POST") return json(res, 200, await arome.cleanup());
                     if (pathname === "/api/arome/download-options" && req.method === "GET") {
                         const options = await arome.discoverRemote(new URL(req.url, "http://localhost").searchParams.get("refresh") === "1");
-                        return json(res, 200, { runTime: options.runTime, groups: options.groups.map(({ name, hours, bytes }) => ({ name, hours, bytes })) });
+                        return json(res, 200, { runTime: options.runTime, groups: options.groups.map(({ name, hours, bytes, status }) => ({ name, hours, bytes, status })) });
                     }
                     if (pathname === "/api/arome/wind" && req.method === "POST") return json(res, 202, arome.start(await readBody(req)));
                     if (pathname === "/api/arome/update" && req.method === "POST") return json(res, 202, arome.update(await readBody(req)));
@@ -775,6 +872,10 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
                 if (req.method === "PUT") return json(res, 200, saveCalibration(root, await readBody(req)));
                 fail(405, "Méthode non autorisée");
             }
+            if (pathname === "/api/maps") {
+                if (req.method !== "GET") fail(405, "Méthode non autorisée");
+                return json(res, 200, { maps: listRouteMaps(root) });
+            }
             if (pathname === "/api/routes") {
                 if (req.method === "GET") return json(res, 200, listRoutes(root));
                 if (req.method === "POST") {
@@ -816,6 +917,8 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
             else res.destroy();
         }
     });
+    server.on("close", () => ignCache?.close());
+    return server;
 }
 
 if (require.main === module) {

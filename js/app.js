@@ -1,15 +1,40 @@
 import * as pdfjsLib
     from "../node_modules/pdfjs-dist/build/pdf.mjs";
-import { visibleMapPrintPlan, printOverlayCopy, renderVisibleMap, buildMapPrintDocument } from "./map-print.mjs";
-import { installPrintComposer, buildAircraftPrintSummary, buildNotamPrintDocument } from "./print-composer.mjs";
+import { visibleMapPrintPlan, fitSatelliteView, fitPdfRoutePrintPlan, requireCompleteTileCoverage,
+    appendSatelliteRouteGeometry, appendPdfNavigationGeometry, printOverlayCopy, captureSatelliteMapBackground,
+    renderSatelliteMapSnapshot, appendPoiPrintMarkers, appendPrintTimingMarks, appendMagneticCourseAnnotations,
+    satellitePrintOverlayCopy, renderVisibleMap,
+    buildMapPrintDocument } from "./map-print.mjs";
+import { installPrintComposer, buildAircraftPrintSummary, buildNotamPrintDocument, selectCalculationPrintSections,
+    resolvePrintMapConfiguration, renderPrintMapSection, printAnnotationKey } from "./print-composer.mjs";
 import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle } from "./document-title.mjs";
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
+import { resolvePdfMapContext, resolveSatelliteMapContext } from "./map-context-geo.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
 import { installAromeView } from "./arome-view.mjs";
+import { createGeographicMap } from "./geographic-map.mjs";
+import { updateRouteMapBackground } from "./route-map-background.mjs";
+import { readPdfGeographicViewport, geographicZoomForPdfViewport, fitPdfViewportToGeographicView }
+    from "./route-map-viewport.mjs";
+import { mountPoiView } from "./poi-view.mjs";
+import { createPoiOverlay, visiblePoiMarkers } from "./poi-overlay.mjs";
+import { filterPoisNearRoute } from "./poi-corridor.mjs";
+import { createPdfPoiProjection } from "./poi-projection.mjs";
+import { createPoiMapReadiness } from "./poi-map-readiness.mjs";
+import { geographicToMap } from "./arome.mjs";
 
 let weatherSubmode = "tafMetar";
 let aromeController = null;
+let routeSatelliteMap = null;
+let pendingRoutePdfViewport = null;
+let poiPanel = null;
+let poiRecords = [];
+let poiDisplayFilters = { globallyVisible: true, categoryVisibility: {} };
+let poiCorridorFilter = { enabled: false, corridorKm: 20 };
+let selectedPoiId = null;
+const poiMapReadiness = createPoiMapReadiness();
+let satelliteBackground = (() => { try { return localStorage.getItem("lolonavlog.map-background.v1") === "ign-satellite"; } catch { return false; } })();
 
 import { parseCalibration, pdfToGeographic, degreesMinutesToDecimal, formatCoordinate,
     formatTrueBearing, updateWaypointGeography } from "./geography.mjs";
@@ -112,6 +137,7 @@ const DEFAULT_CALIBRATION_VERTICAL_NM = 30;
 
 const canvas =
     document.getElementById("pdfCanvas");
+const aromeTileLayer = document.getElementById("aromeTiles");
 
 
 
@@ -129,6 +155,30 @@ const status =
 
 const zoomIndicator =
     document.getElementById("zoomIndicator");
+const mapBackgroundSelect = document.getElementById("aromeMapSelect");
+const routeSatelliteHost = document.getElementById("routeSatelliteSurface");
+const routeSatelliteOverlay = document.getElementById("routeSatelliteOverlay");
+const routeSatelliteElement = document.getElementById("routeSatelliteMap");
+const movePoiFromMap = async (id, coordinates) => {
+    if (!poiPanel?.movePOIPosition) throw new Error("Gestionnaire POI indisponible.");
+    await poiPanel.movePOIPosition(id, coordinates);
+    printComposer?.invalidate();
+};
+const routePoiOverlay = typeof createPoiOverlay === "function" ? createPoiOverlay({
+    element: document.getElementById("poiMapOverlay"), onSelect: id => poiPanel?.selectPOI(id), movePOI: movePoiFromMap,
+    toGeographic: point => {
+        if (!geographicTransform || !Number.isFinite(zoom) || zoom <= 0) return null;
+        const coordinates = pdfToGeographic(geographicTransform, point.x / zoom, point.y / zoom);
+        return coordinates && !coordinates.extrapolated ? coordinates : null;
+    }, onMoveError: error => poiPanel?.setMapMessage(error.message)
+}) : null;
+const satellitePoiOverlay = typeof createPoiOverlay === "function" ? createPoiOverlay({
+    element: document.getElementById("routeSatellitePoiOverlay"), onSelect: id => poiPanel?.selectPOI(id), movePOI: movePoiFromMap,
+    toGeographic: point => routeSatelliteMap?.screenToGeo(point.x, point.y) ?? null,
+    onMoveError: error => poiPanel?.setMapMessage(error.message)
+}) : null;
+const ignRefreshButton = document.getElementById("ignRefreshVisible");
+const ignCacheStatus = document.getElementById("ignCacheStatus");
 
 const pdfFilterControls = {
     images: document.getElementById("pdfFilterImages"),
@@ -511,8 +561,11 @@ function setWeatherMode(active) {
     const printActive = selectedSidebarDomain === "imprimer";
     const notamActive = selectedSidebarDomain === "notam";
     const documentActive = active || notamActive || worksheetActive || printActive;
-    if (documentActive && !map.hidden && typeof visibleMapPrintPlan === "function") {
-        printMapContext = { plan: visibleMapPrintPlan(viewer, map, zoom) };
+    if (documentActive && selectedSidebarDomain === "imprimer" && routeSatelliteMap && !routeSatelliteElement.hidden) {
+        const plan = visibleMapPrintPlan(viewer, routeSatelliteElement, 1);
+        printMapContext = { kind: "satellite", plan, view: routeSatelliteMap.getView() };
+    } else if (documentActive && !map.hidden && typeof visibleMapPrintPlan === "function") {
+        printMapContext = { kind: "pdf", plan: visibleMapPrintPlan(viewer, map, zoom) };
     }
     if (documentActive && !map.hidden && !preservedMapScroll) preservedMapScroll = { left: viewer.scrollLeft, top: viewer.scrollTop };
     map.hidden = documentActive;
@@ -548,6 +601,7 @@ function setWeatherMode(active) {
     if (worksheetActive && currentCalculationModel) renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
     if (active && !aromeActive) loadRouteWeather(false).catch(() => {});
     if (notamActive && notamViewMode === "notam" && (!notamResult || notamResultStale) && typeof loadNotam === "function") loadNotam(false).catch(() => {});
+    if (typeof updateSatelliteVisibility === "function") updateSatelliteVisibility();
 }
 function routeWeatherLocations() {
     if (!siaModel) return [];
@@ -672,16 +726,25 @@ for (const [domain, button] of Object.entries(domainButtons)) {
 
 if (typeof installAromeView === "function") {
     aromeController = installAromeView({
+        getPOIs: () => poiRecords,
+        getPoiDisplayFilters: () => poiDisplayFilters,
+        getPoiCorridorFilter: () => poiCorridorFilter,
+        movePOI: movePoiFromMap,
+        onPoiMoveError: error => poiPanel?.setMapMessage(error.message),
+        onPOISelect: id => { selectedPoiId = id; poiPanel?.selectPOI(id); },
         getRoute: () => getEffectiveWaypoints().map(wp => {
             const geo = pdfToGeographic(geographicTransform, wp.x, wp.y);
-            return { x: wp.x, y: wp.y, lat: geo?.latitude ?? null, lon: geo?.longitude ?? null };
+            return { x: wp.x, y: wp.y, lat: geo?.latitude ?? null, lon: geo?.longitude ?? null, extrapolated: geo?.extrapolated === true };
         }),
         ready: async () => { await mapLoadPromise; await initializePdfRendering(); },
-        getMapContext: () => {
-            const state = createDetailedPdfFilterState(pdfOperatorAnalysis);
-            state.masters = { images: true, vectors: false, text: false, other: false };
-            return { page: pdfPage, transform: geographicTransform,
-                operationsFilter: createDetailedPdfOperationsFilter(pdfOperatorAnalysis, state) };
+        renderBaseMap: view => getTileRenderer().update({ ...view, layer: "arome" }),
+        waitForBaseMap: () => tileRenderer?.waitForVisible() ?? Promise.resolve(),
+        getMapContext: (mapId = PDF_URL, profileState = null) => {
+            if (mapId !== PDF_URL) throw new Error("Cette carte n'est pas disponible dans le rendu ROUTE chargé.");
+            const state = profileState ?? createDetailedPdfFilterState(pdfOperatorAnalysis);
+            return { mapId: PDF_URL, documentId: PDF_URL, page: pdfPage, transform: geographicTransform,
+                operationsFilter: createDetailedPdfOperationsFilter(pdfOperatorAnalysis, state),
+                filterKey: detailedPdfFilterSignature(state) };
         }
     });
     for (const [id, mode] of [["tafMetarSubtab", "tafMetar"], ["aromeSubtab", "arome"]]) {
@@ -696,6 +759,23 @@ if (typeof installAromeView === "function") {
             setWeatherMode(selectedSidebarDomain === "meteo");
         });
     }
+}
+
+if (typeof mountPoiView === "function") poiPanel = mountPoiView({
+    root: document.getElementById("poiManager"),
+    onPOIsChange: pois => { poiRecords = pois; poiMapReadiness.run("map-overlays", syncPoiMapOverlays); printComposer?.invalidate(); },
+    onDisplayFiltersChange: filters => { poiDisplayFilters = filters; poiMapReadiness.run("map-overlays", syncPoiMapOverlays); printComposer?.invalidate(); },
+    onCorridorChange: filter => { poiCorridorFilter = filter; poiMapReadiness.run("map-overlays", syncPoiMapOverlays); printComposer?.invalidate(); },
+    onSelectionChange: id => { selectedPoiId = id; poiMapReadiness.run("map-overlays", syncPoiMapOverlays); },
+    onCenter: centerPoiOnCurrentMap
+});
+
+function syncPoiMapOverlays() {
+    renderRoutePoiOverlays();
+    aromeController?.setPOIs?.(poiRecords);
+    aromeController?.setPoiDisplayFilters?.(poiDisplayFilters);
+    aromeController?.setPoiCorridorFilter?.(poiCorridorFilter);
+    aromeController?.setSelectedPOI?.(selectedPoiId);
 }
 
 const calibrateBtn =
@@ -775,6 +855,326 @@ const calibrationDialog = document.getElementById("calibrationDialog");
 const calibrationForm = document.getElementById("calibrationForm");
 const calibrationMessage = document.getElementById("calibrationMessage");
 const saveCalibrationButton = document.getElementById("saveCalibration");
+
+function calibratedRoutePoints() {
+    return getEffectiveWaypoints().map(waypoint => {
+        const geographic = pdfToGeographic(geographicTransform, waypoint.x, waypoint.y);
+        return geographic && !geographic.extrapolated ? { ...waypoint, ...geographic } : null;
+    });
+}
+function poiRouteCoordinates() {
+    const route = getEffectiveWaypoints();
+    if (!route.length || !geographicTransform) return null;
+    const points = route.map(waypoint => {
+        const position = pdfToGeographic(geographicTransform, waypoint.x, waypoint.y);
+        return position && !position.extrapolated
+            ? { latitude: position.latitude, longitude: position.longitude } : null;
+    });
+    return points.every(Boolean) ? points : null;
+}
+function poisForCurrentRoute() {
+    if (!poiCorridorFilter.enabled) { poiPanel?.setMapMessage(""); return poiRecords; }
+    const route = poiRouteCoordinates();
+    if (!route) {
+        poiPanel?.setMapMessage("Couloir indisponible : route ou calibration géographique complète introuvable. Tous les POI restent enregistrés.");
+        return [];
+    }
+    poiPanel?.setMapMessage("");
+    return filterPoisNearRoute(poiRecords, route, { corridorKm: poiCorridorFilter.corridorKm });
+}
+function renderRoutePoiOverlays() {
+    if (typeof poiMapReadiness !== "undefined" && !poiMapReadiness.isReady) return;
+    if (typeof createPdfPoiProjection !== "function" || !routePoiOverlay || !satellitePoiOverlay) return;
+    const pois = poisForCurrentRoute();
+    const shared = { pois, visible: poiDisplayFilters.globallyVisible,
+        categoryVisibility: poiDisplayFilters.categoryVisibility, selectedId: selectedPoiId };
+    const satelliteProjection = routeSatelliteMap
+        ? (latitude, longitude) => routeSatelliteMap?.geoToScreen(latitude, longitude) ?? null : null;
+    const satellitePrintActive = selectedSidebarDomain === "imprimer" && printMapContext?.kind === "satellite";
+    satellitePoiOverlay?.update({ ...shared, project: satelliteProjection,
+        width: satellitePrintActive ? printMapContext.plan.width : routeSatelliteElement.clientWidth,
+        height: satellitePrintActive ? printMapContext.plan.height : routeSatelliteElement.clientHeight });
+    const pdfProjection = !satelliteBackground && geographicTransform
+        ? createPdfPoiProjection({ transform: geographicTransform, zoom }) : null;
+    routePoiOverlay?.update({ ...shared, project: pdfProjection,
+        width: mapContainer.clientWidth, height: mapContainer.clientHeight });
+}
+function routeGeographicCenter() {
+    const points = calibratedRoutePoints().filter(Boolean);
+    if (!points.length) return { latitude: 43.6, longitude: 3.88 };
+    return { latitude: points.reduce((s, p) => s + p.latitude, 0) / points.length,
+        longitude: points.reduce((s, p) => s + p.longitude, 0) / points.length };
+}
+async function centerPoiOnCurrentMap(poi) {
+    if (satelliteBackground) {
+        if (!routeSatelliteMap) ensureRouteSatelliteMap();
+        if (!routeSatelliteMap) throw new Error("La carte satellite n'est pas disponible.");
+        routeSatelliteMap.setView({ latitude: poi.latitude, longitude: poi.longitude }, routeSatelliteMap.getView().zoom);
+        renderRoutePoiOverlays();
+        return;
+    }
+    if (mapLoadPromise) await mapLoadPromise;
+    await waitForRenderIdle();
+    if (!geographicTransform) throw new Error("Calibration géographique indisponible : impossible de centrer ce repère.");
+    const point = geographicToMap(geographicTransform, poi.latitude, poi.longitude);
+    const roundTrip = point && pdfToGeographic(geographicTransform, point.x, point.y);
+    if (!point || !roundTrip || roundTrip.extrapolated ||
+        Math.abs(roundTrip.latitude - poi.latitude) > 0.01 || Math.abs(roundTrip.longitude - poi.longitude) > 0.01)
+        throw new Error("Ce repère est hors de la zone calibrée de la carte ROUTE.");
+    const left = Math.max(0, point.x * zoom - viewer.clientWidth / 2);
+    const top = Math.max(0, point.y * zoom - viewer.clientHeight / 2);
+    viewer.scrollTo({ left, top, behavior: "smooth" });
+    renderRoutePoiOverlays();
+}
+function pdfZoomAsGeographicZoom(center) {
+    const t = geographicTransform;
+    if (!t) return 13;
+    const latitude = center?.latitude ?? t.lat0, cos = Math.cos(latitude * Math.PI / 180);
+    const dLatX = t.north[0] / t.scale, dLatY = t.north[1] / t.scale;
+    const dLonX = t.east[0] / (t.scale * t.cosLatitude), dLonY = t.east[1] / (t.scale * t.cosLatitude);
+    const metersPerPdf = (Math.hypot(dLatX, cos * dLonX) + Math.hypot(dLatY, cos * dLonY)) * 111195 / 2;
+    return Number.isFinite(metersPerPdf) && metersPerPdf > 0
+        ? Math.max(6, Math.min(19, Math.log2(156543.03392 * cos * zoom / metersPerPdf))) : 13;
+}
+function populateSatelliteRouteOverlay(map, target, width, height) {
+    target.replaceChildren();
+    target.setAttribute("width", width); target.setAttribute("height", height);
+    target.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const segments = [];
+    let active = [];
+    for (const waypoint of calibratedRoutePoints()) {
+        if (!waypoint) { if (active.length) segments.push(active); active = []; continue; }
+        const point = map.geoToScreen(waypoint.latitude, waypoint.longitude);
+        if (point) active.push(waypoint);
+    }
+    if (active.length) segments.push(active);
+    appendSatelliteRouteGeometry(target, segments, (latitude, longitude) => map.geoToScreen(latitude, longitude));
+}
+function drawSatelliteRoute() {
+    const satellitePrintActive = selectedSidebarDomain === "imprimer" && printMapContext?.kind === "satellite";
+    if (!routeSatelliteMap || (routeSatelliteElement.hidden && !satellitePrintActive)) return;
+    const width = satellitePrintActive ? printMapContext.plan.width : routeSatelliteElement.clientWidth;
+    const height = satellitePrintActive ? printMapContext.plan.height : routeSatelliteElement.clientHeight;
+    populateSatelliteRouteOverlay(routeSatelliteMap, routeSatelliteOverlay, width, height);
+}
+function ensureRouteSatelliteMap(initialView = null) {
+    if (routeSatelliteMap) return routeSatelliteMap;
+    let center = initialView?.center || routeGeographicCenter(), mapZoom = initialView?.zoom ?? pdfZoomAsGeographicZoom(center);
+    const shared = !initialView && aromeController?.satelliteMap?.getView?.();
+    if (shared) { center = shared.center; mapZoom = shared.zoom; }
+    if (!initialView && geographicTransform && viewer.clientWidth && viewer.clientHeight) {
+        const viewCenter = pdfToGeographic(geographicTransform, (viewer.scrollLeft + viewer.clientWidth / 2) / zoom,
+            (viewer.scrollTop + viewer.clientHeight / 2) / zoom);
+        if (viewCenter && !viewCenter.extrapolated) center = viewCenter;
+    }
+    routeSatelliteMap = createGeographicMap({ element: routeSatelliteHost, center, zoom: mapZoom,
+        onViewChange: () => { drawSatelliteRoute(); renderRoutePoiOverlays(); }, onStatus: message => { ignCacheStatus.hidden = false; ignCacheStatus.textContent = message; } });
+    refreshIgnCacheStatus().catch(() => {});
+    return routeSatelliteMap;
+}
+async function refreshIgnCacheStatus() {
+    const result = await routeRequest("/api/ign/status");
+    if (!satelliteBackground) return result;
+    ignCacheStatus.hidden = false;
+    ignCacheStatus.textContent = `Cache IGN auto : ${result.usedMiB} / ${result.limitMiB} MiB · ${result.tileCount} tuiles`;
+    return result;
+}
+function updateSatelliteVisibility() {
+    const offlinePanel=document.getElementById("ignOfflinePanel");
+    if(offlinePanel)offlinePanel.hidden=!satelliteBackground;
+    const weatherArome = selectedSidebarDomain === "meteo" && weatherSubmode === "arome";
+    if (weatherArome) {
+        routeSatelliteElement.hidden = true; viewer.classList.remove("satelliteActive");
+        ignRefreshButton.hidden = !satelliteBackground;
+        if(satelliteBackground)refreshIgnCacheStatus().catch(()=>{});
+        aromeController?.setSatelliteMode?.(satelliteBackground, routeSatelliteMap?.getView?.());
+        renderRoutePoiOverlays();
+        return;
+    }
+    const routeVisible = !["meteo", "notam", "calculs", "imprimer"].includes(selectedSidebarDomain);
+    const show = satelliteBackground && routeVisible && Boolean(geographicTransform);
+    if (show) ensureRouteSatelliteMap();
+    updateRouteMapBackground({ satelliteRequested: satelliteBackground, routeDomainActive: routeVisible,
+        calibrated: Boolean(geographicTransform), pdfElement: mapContainer, satelliteElement: routeSatelliteElement,
+        viewer, onRestorePdf: () => {
+            const restore = pendingRoutePdfViewport;
+            pendingRoutePdfViewport = null;
+            renderMap(restore ? { centerPdf: restore.centerPdf } : {}).then(() => {
+                if (restore?.warning) status.textContent = restore.warning;
+            }).catch(error => console.error("PDF map restore failed", error));
+        } });
+    ignRefreshButton.hidden = !show;
+    const calibrationControl=document.getElementById("calibrateBtn"),measurementControl=document.getElementById("mapMeasure");
+    if(calibrationControl)calibrationControl.disabled=show;
+    if(measurementControl)measurementControl.disabled=show;
+    if (!show) {
+        const missingCalibration=satelliteBackground&&routeVisible&&!geographicTransform;
+        ignCacheStatus.hidden=!missingCalibration;
+        if(missingCalibration)ignCacheStatus.textContent="Calibration géographique requise pour afficher cette carte satellite avec la navigation.";
+    }
+    renderRoutePoiOverlays();
+}
+// "Carte sans aéro" is the PDF with a saved filter profile; it is a PDF background, not a new map source.
+const BACKGROUND_PROFILE_PREFIX = "pdf-profile:";
+const DEFAULT_BACKGROUND_PROFILE = "carte-SIA.json";
+const BACKGROUND_STORAGE_KEY = "lolonavlog.map-background.v1";
+let activeBackgroundProfile = null;
+const backgroundProfileOf = value => typeof value === "string" && value.startsWith(BACKGROUND_PROFILE_PREFIX)
+    ? value.slice(BACKGROUND_PROFILE_PREFIX.length) : null;
+const pdfBackgroundValue = () => activeBackgroundProfile ? BACKGROUND_PROFILE_PREFIX + activeBackgroundProfile : "/maps/marseille-2026.pdf";
+const backgroundSelectValue = () => satelliteBackground ? "ign-satellite" : pdfBackgroundValue();
+async function applyBackgroundProfile(filename) {
+    const profile = await pdfFilterProfileRequest(`/api/pdf-filter-profiles/${encodeURIComponent(filename)}`);
+    applyPdfFilterState(profile.filterState);
+}
+function selectBackgroundProfile(filename) {
+    const previous = activeBackgroundProfile;
+    activeBackgroundProfile = filename;
+    applyBackgroundProfile(filename ?? DEFAULT_BACKGROUND_PROFILE).catch(error => {
+        activeBackgroundProfile = previous;
+        if (!satelliteBackground) mapBackgroundSelect.value = pdfBackgroundValue();
+        try { localStorage.setItem(BACKGROUND_STORAGE_KEY, satelliteBackground ? "ign-satellite" : (previous ? BACKGROUND_PROFILE_PREFIX + previous : "pdf")); } catch { /* in-memory preference */ }
+        status.textContent = `Filtre de fond indisponible : ${error.message}`;
+    });
+}
+try {
+    const stored = backgroundProfileOf(localStorage.getItem(BACKGROUND_STORAGE_KEY));
+    if (stored && !satelliteBackground && [...mapBackgroundSelect.options].some(option => backgroundProfileOf(option.value) === stored)) selectBackgroundProfile(stored);
+} catch { /* in-memory preference */ }
+mapBackgroundSelect.value = backgroundSelectValue();
+mapBackgroundSelect.addEventListener("change", () => {
+    const nextSatelliteBackground = mapBackgroundSelect.value === "ign-satellite";
+    const nextBackgroundProfile = backgroundProfileOf(mapBackgroundSelect.value);
+    const routeDomainActive = !["meteo", "notam", "calculs", "imprimer"].includes(selectedSidebarDomain);
+    const pageAtScaleOne = pdfPage?.getViewport({ scale: 1 });
+    let transitionWarning = "";
+    if (nextSatelliteBackground !== satelliteBackground && routeDomainActive && geographicTransform && pageAtScaleOne) {
+        if (nextSatelliteBackground) {
+            const current = readPdfGeographicViewport({ transform: geographicTransform,
+                scrollLeft: viewer.scrollLeft, scrollTop: viewer.scrollTop,
+                width: viewer.clientWidth, height: viewer.clientHeight, zoom,
+                pageWidth: pageAtScaleOne.width, pageHeight: pageAtScaleOne.height });
+            if (!current.ok) {
+                mapBackgroundSelect.value = backgroundSelectValue();
+                status.textContent = "Impossible de conserver la vue : le centre PDF est hors de la calibration géographique.";
+                return;
+            }
+            const satelliteZoom = geographicZoomForPdfViewport(geographicTransform, current.center, current.pdfZoom);
+            if (!Number.isFinite(satelliteZoom)) {
+                mapBackgroundSelect.value = backgroundSelectValue();
+                status.textContent = "Impossible de conserver l'échelle : calibration géographique invalide.";
+                return;
+            }
+            const view = { center: current.center, zoom: satelliteZoom };
+            if (routeSatelliteMap) routeSatelliteMap.setView(view.center, view.zoom);
+            else ensureRouteSatelliteMap(view);
+            if (!current.coverageCalibrated)
+                transitionWarning = "Centre et échelle conservés; une partie de la vue PDF source dépassait la zone calibrée.";
+        } else if (!nextSatelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
+            const satelliteView = routeSatelliteMap.getView();
+            const target = fitPdfViewportToGeographicView({ transform: geographicTransform,
+                center: satelliteView.center, satelliteZoom: satelliteView.zoom,
+                width: viewer.clientWidth, height: viewer.clientHeight,
+                pageWidth: pageAtScaleOne.width, pageHeight: pageAtScaleOne.height });
+            if (!target.ok) {
+                mapBackgroundSelect.value = "ign-satellite";
+                status.textContent = target.reason === "outside-calibration"
+                    ? "Vue satellite conservée : son centre ne peut pas être représenté dans la calibration PDF."
+                    : "Vue satellite conservée : son centre dépasse les limites de la page PDF.";
+                return;
+            }
+            zoom = target.zoom;
+            pendingRoutePdfViewport = { centerPdf: target.centerPdf,
+                warning: !target.coverageCalibrated
+                    ? "Centre et échelle conservés; une partie de la vue dépasse la zone calibrée de la carte PDF."
+                    : transitionWarning };
+        }
+    }
+    satelliteBackground = nextSatelliteBackground;
+    if (!nextSatelliteBackground && nextBackgroundProfile !== activeBackgroundProfile) selectBackgroundProfile(nextBackgroundProfile);
+    try { localStorage.setItem(BACKGROUND_STORAGE_KEY, satelliteBackground ? "ign-satellite" : (activeBackgroundProfile ? BACKGROUND_PROFILE_PREFIX + activeBackgroundProfile : "pdf")); } catch { /* in-memory preference */ }
+    updateSatelliteVisibility();
+    if (transitionWarning) status.textContent = transitionWarning;
+});
+const offlineEls={preset:document.getElementById("ignCorridorPreset"),custom:document.getElementById("ignCorridorCustom"),min:document.getElementById("ignZoomMin"),max:document.getElementById("ignZoomMax"),
+    route:document.getElementById("ignOfflineRouteName"),estimate:document.getElementById("ignOfflineEstimate"),estimateResult:document.getElementById("ignOfflineEstimateResult"),start:document.getElementById("ignOfflineStart"),
+    progress:document.getElementById("ignOfflineProgress"),progressText:document.getElementById("ignOfflineProgressText"),pause:document.getElementById("ignOfflinePause"),resume:document.getElementById("ignOfflineResume"),cancel:document.getElementById("ignOfflineCancel")};
+let offlinePolling=false;
+let offlineEstimateReady=false,offlineEstimateKey=null;
+function invalidateOfflineEstimate(){offlineEstimateReady=false;offlineEstimateKey=null;offlineEls.start.disabled=true;}
+for(let z=6;z<=19;z++){for(const select of [offlineEls.min,offlineEls.max]){const option=document.createElement("option");option.value=String(z);option.textContent=String(z);select.appendChild(option);}}
+offlineEls.min.value="10";offlineEls.max.value="12";
+try{const preferred=Number(localStorage.getItem("lolonavlog.ign-corridor-km.v1"));if(Number.isFinite(preferred)&&preferred>=1&&preferred<=100){if([5,10,20,30].includes(preferred))offlineEls.preset.value=`km${preferred}`;else{offlineEls.preset.value="custom";offlineEls.custom.value=String(preferred);offlineEls.custom.hidden=false;}}}catch{}
+offlineEls.preset.addEventListener("change",()=>{offlineEls.custom.hidden=offlineEls.preset.value!=="custom";if(offlineEls.preset.value!=="custom")offlineEls.custom.value=offlineEls.preset.value.slice(2);});
+for(const control of [offlineEls.preset,offlineEls.custom,offlineEls.min,offlineEls.max])control.addEventListener("change",invalidateOfflineEstimate);
+offlineEls.custom.addEventListener("input",invalidateOfflineEstimate);
+function offlineInput(){
+    const corridorKm=Number(offlineEls.preset.value==="custom"?offlineEls.custom.value:offlineEls.preset.value.slice(2)),min=Number(offlineEls.min.value),max=Number(offlineEls.max.value);
+    if(!Number.isFinite(corridorKm)||corridorKm<1||corridorKm>100)throw new Error("Le couloir doit mesurer entre 1 et 100 km de chaque côté.");
+    if(min>max)throw new Error("Le zoom minimum doit être inférieur ou égal au zoom maximum.");
+    if(!geographicTransform)throw new Error("Calibration géographique absente ou invalide. Impossible de couvrir la route entière.");
+    const points=getEffectiveWaypoints();if(!points.length)throw new Error("Aucune route active à préparer.");
+    const route=points.map(point=>{const p=pdfToGeographic(geographicTransform,point.x,point.y);return p&&!p.extrapolated?{latitude:p.latitude,longitude:p.longitude}:null;});
+    if(route.some(p=>!p))throw new Error("Un ou plusieurs waypoints sont hors de la zone calibrée. Corrigez la calibration ou la route; aucun segment ne sera omis.");
+    return {route,corridorKm,zooms:Array.from({length:max-min+1},(_,i)=>min+i)};
+}
+function formatBytes(bytes){if(bytes<1024)return `${bytes} o`;const units=["Kio","Mio","Gio"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return `${value.toLocaleString("fr-FR",{maximumFractionDigits:1})} ${units[index]}`;}
+function offlineRouteName(){return document.getElementById("routeName")?.value.trim()||"Route sans nom";}
+function updateOfflineRouteName(){offlineEls.route.textContent=offlineRouteName();}
+offlineEls.estimate.addEventListener("click",async()=>{
+    offlineEls.estimate.disabled=true;invalidateOfflineEstimate();offlineEls.estimateResult.textContent="Calcul des tuiles du couloir…";
+    try{const input=offlineInput();localStorage.setItem("lolonavlog.ign-corridor-km.v1",String(input.corridorKm));
+        const result=await routeRequest("/api/ign/offline/estimate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});
+        const coverage=result.missingTiles===0?"Disponible hors connexion":result.cachedTiles?"Partiellement disponible":"Pas téléchargé";
+        offlineEls.estimateResult.textContent=`État : ${coverage} · Couloir ${result.corridorKm} km par côté · ${result.areaKm2.toLocaleString("fr-FR")} km² estimés · zoom ${result.zooms[0]}–${result.zooms.at(-1)} · ${result.totalTiles.toLocaleString("fr-FR")} tuiles requises, ${result.cachedTiles.toLocaleString("fr-FR")} déjà disponibles, ${result.missingTiles.toLocaleString("fr-FR")} à télécharger · transfert estimé ${formatBytes(result.estimatedTransferBytes)} · cache ${formatBytes(result.currentCacheBytes)} utilisés, ${formatBytes(result.remainingCacheBytes)} libres (données des images).${result.fitsCache?"":" ATTENTION : l’estimation dépasse la capacité restante du cache."}`;
+        offlineEstimateKey=JSON.stringify(input);offlineEstimateReady=true;offlineEls.start.disabled=result.missingTiles===0;
+    }catch(error){offlineEls.estimateResult.textContent=`Estimation impossible : ${error.message}`;}
+    finally{offlineEls.estimate.disabled=false;}
+});
+async function offlineAction(action){try{await routeRequest(`/api/ign/offline/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});await refreshOfflineProgress();}catch(error){offlineEls.progressText.textContent=error.message;}}
+async function refreshOfflineProgress(){
+    const job=await routeRequest("/api/ign/offline/status");
+    const active=["running","paused"].includes(job.state);offlineEls.pause.disabled=job.state!=="running";offlineEls.resume.disabled=!(["paused","partial"].includes(job.state));offlineEls.cancel.disabled=!active;
+    offlineEls.start.disabled=active||job.state==="complete"||!offlineEstimateReady;
+    const done=(job.cachedTiles||0)+(job.downloadedTiles||0),required=job.requiredTiles||0;offlineEls.progress.max=Math.max(1,required);offlineEls.progress.value=Math.min(done,required);
+    const labels={idle:"",running:"Téléchargement en cours",paused:job.cacheLimit?"En pause : limite de stockage atteinte":"En pause",partial:"Couverture partielle — relancez pour réessayer les tuiles manquantes",complete:"Disponible hors connexion pour tous les niveaux sélectionnés",cancelled:"Téléchargement annulé — les tuiles déjà enregistrées sont conservées"};
+    offlineEls.progressText.textContent=job.state==="idle"?"":`${labels[job.state]||job.state} · ${done}/${required} réutilisées ou téléchargées · ${job.downloadedTiles||0} nouvelles · ${formatBytes(job.transferredBytes||0)} transférés · ${job.failedTiles||0} échec(s)${job.errors?.length?` · ${job.errors.at(-1).message}`:""}`;
+    if(["complete","partial","cancelled"].includes(job.state)){const aromeVisible=selectedSidebarDomain==="meteo"&&weatherSubmode==="arome";(aromeVisible?aromeController?.satelliteMap:routeSatelliteMap)?.reloadVisible?.();}
+    if(job.state==="cancelled")invalidateOfflineEstimate();
+    offlinePolling=active;
+    return active;
+}
+offlineEls.start.addEventListener("click",async()=>{
+    try{const input=offlineInput();if(!offlineEstimateReady||JSON.stringify(input)!==offlineEstimateKey){invalidateOfflineEstimate();throw new Error("Estimez à nouveau après toute modification de la route ou des paramètres.");}const ok=confirm(`Télécharger les images IGN manquantes pour « ${offlineRouteName()} » ?\nCouloir : ${input.corridorKm} km de chaque côté\nZooms : ${input.zooms[0]} à ${input.zooms.at(-1)}\nLe cache existant sera réutilisé.`);if(!ok)return;
+        offlineEls.start.disabled=true;const job=await routeRequest("/api/ign/offline/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});offlinePolling=true;offlineEls.progressText.textContent=`Téléchargement démarré · ${job.requiredTiles} tuiles requises`;await refreshOfflineProgress();
+    }catch(error){offlineEls.estimateResult.textContent=`Téléchargement impossible : ${error.message}`;offlineEls.start.disabled=false;}
+});
+offlineEls.pause.addEventListener("click",()=>offlineAction("pause"));offlineEls.resume.addEventListener("click",()=>offlineAction("resume"));offlineEls.cancel.addEventListener("click",()=>offlineAction("cancel"));
+document.getElementById("routeName")?.addEventListener("input",()=>{updateOfflineRouteName();invalidateOfflineEstimate();});document.getElementById("savedRoutes")?.addEventListener("change",()=>{updateOfflineRouteName();invalidateOfflineEstimate();});updateOfflineRouteName();
+document.getElementById("ignOfflinePanel")?.addEventListener("toggle",()=>{if(document.getElementById("ignOfflinePanel").open)refreshOfflineProgress().catch(()=>{});});
+if(typeof setInterval==="function")setInterval(()=>{if(offlinePolling)refreshOfflineProgress().catch(()=>{});},1200);
+ignRefreshButton.addEventListener("click", async () => {
+    const aromeVisible = selectedSidebarDomain === "meteo" && weatherSubmode === "arome";
+    const map = aromeVisible ? aromeController?.satelliteMap : routeSatelliteMap;
+    const tiles = map?.visibleTiles?.() || [];
+    if (!tiles.length || ignRefreshButton.disabled) return;
+    ignRefreshButton.disabled = true; ignCacheStatus.hidden = false;
+    ignCacheStatus.textContent = `Actualisation des images visibles : 0/${tiles.length}…`;
+    try {
+        const results=[];
+        for(let offset=0;offset<tiles.length;offset+=8) {
+            const batch=tiles.slice(offset,offset+8);
+            const result=await routeRequest("/api/ign/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tiles:batch }) });
+            results.push(...result.results);
+            ignCacheStatus.textContent=`Actualisation des images visibles : ${Math.min(tiles.length,offset+batch.length)}/${tiles.length}…`;
+        }
+        const succeeded = results.filter(item => item.refreshed).length, failed = results.length - succeeded;
+        map.reloadVisible();
+        const usage=await routeRequest("/api/ign/status");
+        ignCacheStatus.textContent = `Images actualisées : ${succeeded}/${results.length}${failed ? ` · ${failed} échec(s), les anciennes tuiles sont conservées` : ""} · ${usage.usedMiB} MiB`;
+    } catch (error) { ignCacheStatus.textContent = `Actualisation IGN impossible : ${error.message}`; }
+    finally { ignRefreshButton.disabled = false; }
+});
 const cancelCalibrationButton = document.getElementById("cancelCalibration");
 
 function updateCalibrationInfo(warning = "") {
@@ -985,6 +1385,9 @@ async function loadMap() {
 
 
     await renderMap();
+    // mountPoiView publishes preferences synchronously. Apply its buffered state
+    // only after this first render has loaded the calibration transform.
+    poiMapReadiness.markReady();
     ensureSiaLoaded().catch(error => console.error("SIA load failed", error));
 }
 
@@ -1006,34 +1409,49 @@ function getTileRenderer() {
                 operationsFilter: spec.operationsFilter });
             return { resource: tile, promise: task.promise, cancel: () => task.cancel() };
         },
-        show: tile => canvas.appendChild(tile), hide: tile => tile.remove(),
-        onError(error) { console.error(error); status.textContent = "Erreur de rendu"; }
+        show: (tile, spec) => (spec.layer === "arome" ? aromeTileLayer : canvas).appendChild(tile),
+        isMounted: (tile, spec) => tile.parentNode === (spec.layer === "arome" ? aromeTileLayer : canvas),
+        hide: tile => tile.remove(),
+        onError(error, spec) {
+            console.error(error);
+            if (spec?.layer === "arome") document.getElementById("aromeMapStatus").textContent = "Rendu du fond de carte indisponible.";
+            else status.textContent = "Erreur de rendu";
+        }
     });
 }
 
 function initializePdfRendering() {
-    return pdfInitialization ??= (async () => {
-        // Seed exact display indexes, never the differently indexed public list.
-        const probe = document.createElement("canvas");
-        probe.width = probe.height = 1;
-        try {
-            const task = pdfPage.render({ canvasContext: probe.getContext("2d"),
-                viewport: pdfPage.getViewport({ scale: 1 }) });
-            pdfRenderOperatorList = task._internalRenderTask.operatorList;
-            await task.promise;
-            pdfOperatorAnalysis = analyzePdfOperatorList(pdfRenderOperatorList,
-                createPdfOperationClassifier(pdfjsLib.OPS), imageId => {
-                    try { return pdfPage.objs.get(imageId); } catch { return null; }
-                });
-            initializeDetailedPdfControls(pdfOperatorAnalysis);
-        } finally { probe.width = probe.height = 0; }
-    })();
+    if (!pdfInitialization) {
+        const attempt = (async () => {
+            // Seed exact display indexes, never the differently indexed public list.
+            const probe = document.createElement("canvas");
+            probe.width = probe.height = 1;
+            try {
+                const task = pdfPage.render({ canvasContext: probe.getContext("2d"),
+                    viewport: pdfPage.getViewport({ scale: 1 }) });
+                pdfRenderOperatorList = task._internalRenderTask.operatorList;
+                await task.promise;
+                pdfOperatorAnalysis = analyzePdfOperatorList(pdfRenderOperatorList,
+                    createPdfOperationClassifier(pdfjsLib.OPS), imageId => {
+                        try { return pdfPage.objs.get(imageId); } catch { return null; }
+                    });
+                initializeDetailedPdfControls(pdfOperatorAnalysis);
+            } finally { probe.width = probe.height = 0; }
+        })();
+        pdfInitialization = attempt.catch(error => {
+            pdfInitialization = null;
+            pdfRenderOperatorList = null;
+            pdfOperatorAnalysis = null;
+            throw error;
+        });
+    }
+    return pdfInitialization;
 }
 
 function updatePdfTiles() {
     if (!pdfPage || !pdfOperatorAnalysis || mapContainer.hidden) return;
     const viewport = pdfPage.getViewport({ scale: zoom });
-    getTileRenderer().update({ documentId: PDF_URL, page: MAP_PAGE, zoom,
+    getTileRenderer().update({ layer: "route", documentId: PDF_URL, page: MAP_PAGE, zoom,
         width: Math.floor(viewport.width), height: Math.floor(viewport.height),
         left: viewer.scrollLeft, top: viewer.scrollTop,
         clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
@@ -1203,7 +1621,8 @@ async function waitForRenderIdle() {
 
 function scheduleVisibleRegionRender() { updatePdfTiles(); }
 viewer.addEventListener("scroll", scheduleVisibleRegionRender, { passive: true });
-window.addEventListener("resize", scheduleVisibleRegionRender);
+viewer.addEventListener("scroll", () => routePoiOverlay?.render(), { passive: true });
+window.addEventListener("resize", () => { scheduleVisibleRegionRender(); renderRoutePoiOverlays(); });
 
 function rerenderPdfFilters() { renderMap(); }
 
@@ -1222,6 +1641,11 @@ for (const [subgroup, control] of Object.entries(pdfSubfilterControls)) {
 }
 
 async function changeZoom(newZoom) {
+    if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
+        routeSatelliteMap.zoomBy(Math.log2(newZoom / zoom)); zoom = newZoom;
+        zoomIndicator.textContent = `Zoom satellite : ${routeSatelliteMap.getView().zoom.toFixed(1)}`;
+        return;
+    }
     if (rendering || newZoom === zoom) return;
     const oldZoom = zoom;
     zoom = newZoom;
@@ -1250,6 +1674,8 @@ document
         "click",
         async () => {
 
+            if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(.5); return; }
+
             if (rendering)
                 return;
 
@@ -1270,6 +1696,8 @@ document
         "click",
         async () => {
 
+            if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(-.5); return; }
+
             if (rendering)
                 return;
 
@@ -1289,6 +1717,10 @@ document
     .addEventListener(
         "click",
         async () => {
+
+            if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
+                routeSatelliteMap.setView(routeSatelliteMap.getView().center, 13); return;
+            }
 
             if (rendering)
                 return;
@@ -1334,6 +1766,10 @@ function routeViewportScroll(fit, scale, width, height, mapWidth, mapHeight) {
 
 async function centerRouteViewport({ waitForMap = false } = {}) {
     if (waitForMap && mapLoadPromise) await mapLoadPromise;
+    if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
+        routeSatelliteMap.setView(routeGeographicCenter(), routeSatelliteMap.getView().zoom);
+        return;
+    }
     await waitForRenderIdle();
     if (!pdfPage || !waypoints.length) return;
     let fit = routeViewportFit(waypoints, viewer.clientWidth, viewer.clientHeight, MIN_ZOOM, MAX_ZOOM);
@@ -1573,6 +2009,12 @@ function createWaypointAt(point) {
     waypointInsertionError.textContent = "";
     dialog.showModal();
     waypointName.select();
+}
+
+function openPoiCreationFormAt(coordinates) {
+    if (!poiPanel || !coordinates) return;
+    domainButtons.poi?.click();
+    poiPanel.openCreateForm?.(coordinates);
 }
 
 
@@ -2189,6 +2631,8 @@ function drawOverlay() {
     drawWaypoints();
 
     drawCalibration();
+    if (typeof drawSatelliteRoute === "function") drawSatelliteRoute();
+    if (typeof renderRoutePoiOverlays === "function") renderRoutePoiOverlays();
 }
 
 
@@ -3253,6 +3697,9 @@ function prepareNavigationSheet() {
         waypoints: effectiveWaypoints,
         distanceUnit: distanceUnit.value,
         speedUnit: speedUnit.value,
+        includeReturn: includeReturnFuel.checked,
+        outboundTimeHours: currentCalculationModel?.fuelContext?.outboundTimeHours,
+        returnTimeHours: currentCalculationModel?.fuelContext?.returnTimeHours,
         totalDistance: totalDistanceElement.textContent,
         totalTime: totalTimeElement.textContent,
         totalFuel: totalFuelElement.textContent
@@ -3269,7 +3716,9 @@ function prepareNavigationSheet() {
         printRouteName: sheet.name, printSpeed: sheet.speed,
         printNavigationType: includeReturnFuel.checked ? "ALLER-RETOUR" : "ALLER SIMPLE",
         printMagneticDeclination: sheet.magneticDeclination,
-        printFuel: sheet.totalFuel
+        printFuel: sheet.totalFuel,
+        printBaseFactorNm: sheet.baseFactorMinNm,
+        printBaseFactorKm: sheet.baseFactorMinKm
     })) document.getElementById(id).textContent = text;
     renderWindIndicator(document.getElementById("printWind"),
         document.getElementById("printWindArrow"), document.getElementById("printWindRotation"),
@@ -3358,6 +3807,7 @@ updateWindIndicator();
 
 routeAction(() => updateSavedRouteList());
 const waypointDrag = installWaypointDragging({ surface: mapContainer, getWaypoints: () => waypoints, getZoom: () => zoom,
+    ignoreTarget: event => Boolean(event.target.closest?.(".poiMapMarker")),
     enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
     toPdf: event => {
         const rect = canvas.getBoundingClientRect();
@@ -3397,10 +3847,25 @@ window.addEventListener('keydown', event => { if (event.key === 'Escape') pendin
 installMapInteraction({ surface: mapContainer, viewer,
     measurement, measureButton: document.getElementById('mapMeasure'),
     menu: document.getElementById('mapContextMenu'),
-    createButton: document.getElementById('mapCreateWaypoint'), waypointDrag,
+    createButton: document.getElementById('mapCreateWaypoint'),
+    poiButton: document.getElementById('mapCreatePOI'), gpsButton: document.getElementById('mapCopyGPS'),
+    contextStatus: document.getElementById('mapContextMenuStatus'),
+    createPOI: openPoiCreationFormAt, waypointDrag,
     enabled: () => !!pdfPage && !calibrationMode && !dialog.open && !calibrationDialog.open,
     toPdf: event => mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
-    zoomWheel: zoomMapWheel, createWaypoint: createWaypointAt });
+    resolveContext: event => resolvePdfMapContext(event, { rect: mapContainer.getBoundingClientRect(), zoom, transform: geographicTransform }),
+    zoomWheel: zoomMapWheel, createWaypoint: createWaypointAt,
+    contextTargets: [
+        { element: routeSatelliteElement,
+            enabled: () => !routeSatelliteElement.hidden && Boolean(routeSatelliteMap) && !dialog.open && !calibrationDialog.open,
+            resolve: event => resolveSatelliteMapContext(event, { rect: routeSatelliteHost.getBoundingClientRect(),
+                screenToGeo: (x, y) => routeSatelliteMap?.screenToGeo(x, y), transform: geographicTransform, geographicToMap }) },
+        { element: document.getElementById('aromeMapViewport'),
+            enabled: () => selectedSidebarDomain === 'meteo' && weatherSubmode === 'arome' &&
+                !document.getElementById('aromeView').hidden && !dialog.open && !calibrationDialog.open,
+            resolve: event => aromeController?.getContextPosition?.(event) || { point: null, geographic: null,
+                reason: 'Position indisponible : la carte AROME ne fournit pas de coordonnées fiables.' } }
+    ] });
 
 // Named filter profiles persist only logical user choices. Renderer/tile state stays transient.
 const pdfFilterProfileName = document.getElementById("pdfFilterProfileName");
@@ -3494,40 +3959,153 @@ refreshPdfFilterProfiles().catch(error => setPdfFilterProfileStatus(error.messag
 function printContextKey() {
     return JSON.stringify({ route: waypoints.map(wp => [wp.id, wp.name, wp.x, wp.y, wp.altitude, wp.altitudeReference, wp.qnh]),
         routeName: routeName.value, reverse: reverseRoute.checked, timer: routeTimer,
+        pois: poiRecords.map(poi => [poi.id, poi.latitude, poi.longitude, poi.visible, poi.category, poi.name]),
+        poiDisplayFilters, poiCorridorFilter,
         aircraft: [selectedAircraftFilename, aircraftName.value, aircraftRegistration.value, canonicalSpeedKt,
             fuelConsumption.value, emptyWeightKg.value, fuelReserveL.value, taxiFuelReserveL.value, maxTakeoffWeightKg.value],
         units: [distanceUnit.value, speedUnit.value], wind: [windDirection.value, canonicalWindSpeedKt, magneticDeclination.value],
         returnFuel: includeReturnFuel.checked, calibration: calibrationDocument,
-        weather: weatherSnapshot, sources: calculationSources, map: printMapContext?.plan,
+        weather: weatherSnapshot, sources: calculationSources,
+        map: printMapContext ? { kind: printMapContext.kind, plan: printMapContext.plan, view: printMapContext.view } : null,
         activeFilter: pdfFilterStateSnapshot() });
 }
 
-async function buildComposedMap(item) {
+function poiMarkersForPrint(kind, plan) {
+    const project = kind === "satellite"
+        ? (latitude, longitude) => routeSatelliteMap?.geoToScreen(latitude, longitude) ?? null
+        : geographicTransform ? createPdfPoiProjection({ transform: geographicTransform, zoom: plan.zoom }) : null;
+    return visiblePoiMarkers({ pois: poisForCurrentRoute(), project, width: plan.width, height: plan.height,
+        visible: poiDisplayFilters.globallyVisible, categoryVisibility: poiDisplayFilters.categoryVisibility });
+}
+
+async function ensurePrintMapReady() {
+    if (mapLoadPromise) await mapLoadPromise;
+    if (!pdfPage) throw new Error("La carte aviation PDF/SIA n'est pas encore disponible.");
+    await initializePdfRendering();
     await waitForRenderIdle();
-    if (!pdfPage || !printMapContext) throw new Error("Carte indisponible. Ouvrez la carte avant de préparer son impression.");
+    if (!pdfOperatorAnalysis) throw new Error("L'analyse du PDF SIA n'est pas prête pour l'impression.");
+}
+
+async function buildComposedSatelliteMap(item, selection = new Set()) {
+    await ensurePrintMapReady();
+    const route = calibratedRoutePoints();
+    if (!route.length || route.some(point => !point))
+        throw new Error("La carte satellite nécessite une route entièrement couverte par la calibration géographique.");
+    const width = Math.max(480, Math.min(1200, viewer.clientWidth || 960));
+    const height = Math.max(360, Math.min(900, viewer.clientHeight || 640));
+    const host = document.createElement("div");
+    Object.assign(host.style, { position: "fixed", left: "-12000px", top: "0", right: "auto", bottom: "auto",
+        width: `${width}px`, height: `${height}px` });
+    document.body.appendChild(host);
+    let satelliteMap;
+    try {
+        const plan = visibleMapPrintPlan(host, host, 1);
+        const fitted = fitSatelliteView(route, width, height);
+        satelliteMap = createGeographicMap({ element: host, center: fitted.center, zoom: fitted.zoom });
+        requireCompleteTileCoverage(await satelliteMap.waitForVisibleTiles());
+        const backgroundCanvas = captureSatelliteMapBackground(host, plan);
+        const routeOverlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        populateSatelliteRouteOverlay(satelliteMap, routeOverlay, width, height);
+        const annotationOwner = item.key;
+        const geographicProject = waypoint => satelliteMap.geoToScreen(waypoint.latitude, waypoint.longitude);
+        if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(routeOverlay, {
+            markers: timerMarkers, waypoints: route, project: geographicProject, scale: plan.scale,
+            projectMarker: marker => {
+                // Timer marks are calculated in canonical PDF map coordinates. Convert
+                // that exact point through the active calibration to preserve alignment
+                // with the route over both the affine PDF and geographic renderers.
+                const geographic = pdfToGeographic(geographicTransform, marker.x, marker.y);
+                if (!geographic || geographic.extrapolated) return null;
+                return satelliteMap.geoToScreen(geographic.latitude, geographic.longitude);
+            }
+        });
+        const pois = visiblePoiMarkers({ pois: poisForCurrentRoute(),
+            project: (latitude, longitude) => satelliteMap.geoToScreen(latitude, longitude),
+            width, height, visible: poiDisplayFilters.globallyVisible,
+            categoryVisibility: poiDisplayFilters.categoryVisibility });
+        if (selection.has(printAnnotationKey(annotationOwner, "pois"))) appendPoiPrintMarkers(routeOverlay, pois);
+        if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(routeOverlay,
+            { waypoints: route, project: geographicProject, scale: plan.scale });
+        const overlayCopy = satellitePrintOverlayCopy(routeOverlay, plan);
+        const canvas = await renderSatelliteMapSnapshot({ backgroundCanvas, plan, overlayCopy });
+        const title = `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
+            (reverseRoute.checked ? " — ROUTE RETOUR" : "") + " — Satellite IGN";
+        const node = buildMapPrintDocument(canvas, plan, title, document, { background: "ign-satellite" });
+        canvas.width = canvas.height = 0;
+        return node;
+    } finally {
+        satelliteMap?.destroy();
+        host.remove();
+    }
+}
+
+async function buildComposedMap(item, selection = new Set()) {
+    await ensurePrintMapReady();
+    const configuration = resolvePrintMapConfiguration(item, printMapContext?.kind);
+    return renderPrintMapSection(configuration, {
+        "ign-satellite": () => buildComposedSatelliteMap(item, selection),
+        "aviation-pdf": () => buildComposedPdfMap(item, selection, configuration)
+    });
+}
+
+async function buildComposedPdfMap(item, selection, configuration) {
+    if (!pdfPage) throw new Error("Carte PDF indisponible pour l'impression.");
     getPdfOperatorAnalysis();
-    const plan = { ...printMapContext.plan, transform: [...printMapContext.plan.transform] };
-    let operationsFilter = getCurrentPdfOperationsFilter();
-    if (item.profile) {
-        const response = await fetch(`/api/pdf-filter-profiles/${encodeURIComponent(item.profile.filename)}`);
-        if (response.status === 404) {
+    const pageAtScaleOne = pdfPage.getViewport({ scale: 1 });
+    // The on-screen viewport is reused only when the PDF map was visible on entering Imprimer;
+    // otherwise (satellite or any other domain) the route is fitted, so printing never needs the screen map.
+    const liveViewport = printMapContext?.kind === "pdf";
+    const plan = liveViewport
+        ? { ...printMapContext.plan, transform: [...printMapContext.plan.transform] }
+        : fitPdfRoutePrintPlan(getEffectiveWaypoints(), pageAtScaleOne.width, pageAtScaleOne.height,
+            viewer.clientWidth || 960, viewer.clientHeight || 640);
+    // Print maps never follow the on-screen Fond or live filters: they use a saved profile
+    // (or the unfiltered SIA state when carte-SIA.json is absent) in a private logical state.
+    const filterFilename = configuration.profile?.filename ?? configuration.filterFilename;
+    const response = await fetch(`/api/pdf-filter-profiles/${encodeURIComponent(filterFilename)}`);
+    let profile = null;
+    if (response.status === 404) {
+        if (configuration.profile) {
             const error = new Error("Le profil de filtre a été supprimé."); error.missingProfile = true; throw error;
         }
-        const profile = await response.json();
+    } else {
+        profile = await response.json();
         if (!response.ok) throw new Error(profile.error || "Profil de filtre indisponible.");
-        // Build a private logical state. Do not apply it to controls, tiles or saved JSON.
-        const printState = createDetailedPdfFilterState(pdfOperatorAnalysis);
-        for (const kind of Object.keys(printState))
-            for (const [key, enabled] of Object.entries(profile.filterState[kind] || {}))
-                if (Object.hasOwn(printState[kind], key)) printState[kind][key] = enabled;
-        operationsFilter = createDetailedPdfOperationsFilter(pdfOperatorAnalysis, printState);
     }
+    // Do not apply it to controls, tiles or saved JSON.
+    const printState = createDetailedPdfFilterState(pdfOperatorAnalysis);
+    for (const kind of Object.keys(printState))
+        for (const [key, enabled] of Object.entries(profile?.filterState?.[kind] || {}))
+            if (Object.hasOwn(printState[kind], key)) printState[kind][key] = enabled;
+    const operationsFilter = createDetailedPdfOperationsFilter(pdfOperatorAnalysis, printState);
     const viewport = pdfPage.getViewport({ scale: plan.zoom });
+    let overlaySource = overlay;
+    if (!liveViewport) {
+        overlaySource = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        appendPdfNavigationGeometry(overlaySource, getEffectiveWaypoints().map(waypoint => ({ ...waypoint,
+            formattedAltitude: formatWaypointAltitude(waypoint.altitude, waypoint.altitudeReference) })), plan.zoom);
+    }
+    const overlayCopy = printOverlayCopy(overlaySource, plan);
+    for (const timingNode of overlayCopy.querySelectorAll(".routeTimerTick, .routeTimerLabel")) timingNode.remove();
+    const annotationOwner = item.key;
+    const effectiveWaypoints = getEffectiveWaypoints();
+    const pdfProject = waypoint => ({ x: waypoint.x * plan.zoom, y: waypoint.y * plan.zoom });
+    if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(overlayCopy, {
+        markers: timerMarkers, waypoints: effectiveWaypoints, project: pdfProject,
+        projectMarker: marker => ({ x: marker.x * plan.zoom, y: marker.y * plan.zoom }),
+        pdfZoom: plan.zoom, scale: plan.scale
+    });
+    if (selection.has(printAnnotationKey(annotationOwner, "pois")))
+        appendPoiPrintMarkers(overlayCopy, poiMarkersForPrint("pdf", plan));
+    if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(overlayCopy,
+        { waypoints: effectiveWaypoints, project: pdfProject, scale: plan.scale });
     const canvas = await renderVisibleMap({ page: pdfPage, plan, operationsFilter,
-        overlayCopy: printOverlayCopy(overlay, plan), mapWidth: Math.floor(viewport.width), mapHeight: Math.floor(viewport.height) });
+        overlayCopy, mapWidth: Math.floor(viewport.width), mapHeight: Math.floor(viewport.height) });
     const title = `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
-        (reverseRoute.checked ? " — ROUTE RETOUR" : "") + (item.profile ? ` — Filtre « ${item.profile.name} »` : "");
-    const node = buildMapPrintDocument(canvas, plan, title);
+        (reverseRoute.checked ? " — ROUTE RETOUR" : "") +
+        (configuration.profile ? ` — Filtre « ${configuration.profile.name} »` : "");
+    const node = buildMapPrintDocument(canvas, plan, title, document, { background: "aviation-pdf" });
+    if (configuration.profile) node.dataset.pdfFilterProfile = configuration.profile.filename;
     canvas.width = canvas.height = 0;
     return node;
 }
@@ -3567,11 +4145,11 @@ printComposer = installPrintComposer({ getKey: printContextKey, getPrintTitle: n
                 "Poids maximum au décollage": optional(maxTakeoffWeightKg, "kg")
             } : null);
         },
-        map: buildComposedMap, profile: buildComposedMap,
-        calculations() {
+        map: buildComposedMap, satelliteMap: buildComposedSatelliteMap, profile: buildComposedMap,
+        calculations(item, selection) {
             calculateNavigation();
             renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
-            return document.getElementById("calculationWorksheet").cloneNode(true);
+            return selectCalculationPrintSections(document.getElementById("calculationWorksheet").cloneNode(true), selection);
         }
     }
 });

@@ -65,6 +65,93 @@ export function windFromUV(uMs, vMs) {
     const speedKt = Math.hypot(uMs, vMs) * 3600 / 1852;
     return { speedKt, directionDeg: speedKt === 0 ? 0 : (Math.atan2(-uMs, -vMs) * 180 / Math.PI + 360) % 360 };
 }
+export const WIND_BARB_SPACING_PX = 52;
+export function samplingRequestIsCurrent(request, current) {
+    return request?.selectionRevision === current?.selectionRevision && request?.viewportRevision === current?.viewportRevision;
+}
+
+// Screen and SVG coordinates are CSS pixels; devicePixelRatio is intentionally not applied.
+export function screenSamplingGrid({ scrollLeft, scrollTop, clientWidth, clientHeight, mapWidth, mapHeight,
+    zoom, spacing = WIND_BARB_SPACING_PX }) {
+    if (![scrollLeft, scrollTop, clientWidth, clientHeight, mapWidth, mapHeight, zoom, spacing].every(Number.isFinite) ||
+        clientWidth <= 0 || clientHeight <= 0 || mapWidth <= 0 || mapHeight <= 0 || zoom <= 0 || spacing <= 0) return [];
+    const left = Math.max(0, scrollLeft), top = Math.max(0, scrollTop);
+    const right = Math.min(mapWidth, scrollLeft + clientWidth), bottom = Math.min(mapHeight, scrollTop + clientHeight);
+    if (right < left || bottom < top) return [];
+    const points = [];
+    for (let y = Math.ceil(top / spacing) * spacing; y <= bottom + 1e-7; y += spacing) {
+        for (let x = Math.ceil(left / spacing) * spacing; x <= right + 1e-7; x += spacing) {
+            points.push({ screenX: x - scrollLeft, screenY: y - scrollTop, mapX: x / zoom, mapY: y / zoom });
+        }
+    }
+    return points;
+}
+
+function axisBracket(values, value, resolution) {
+    if (!values.length || value < values[0] - 1e-7 || value > values.at(-1) + 1e-7) return null;
+    let low = 0, high = values.length;
+    while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (values[middle] < value) low = middle + 1;
+        else high = middle;
+    }
+    if (low < values.length && Math.abs(values[low] - value) <= 1e-7) return [low, low];
+    if (low > 0 && Math.abs(values[low - 1] - value) <= 1e-7) return [low - 1, low - 1];
+    if (low === 0 || low === values.length || values[low] - values[low - 1] > resolution * 1.5 + 1e-7) return null;
+    return [low - 1, low];
+}
+
+function coordinateKey(lat, lon) { return `${lat.toFixed(6)},${lon.toFixed(6)}`; }
+function minimumStep(values) {
+    let step = Infinity;
+    for (let i = 1; i < values.length; i++) {
+        const delta = values[i] - values[i - 1];
+        if (delta > 1e-7) step = Math.min(step, delta);
+    }
+    return step;
+}
+
+export function createWindGrid(points = []) {
+    const nodes = new Map(), latitudes = new Set(), longitudes = new Set();
+    for (const point of points) {
+        if (![point.lat, point.lon, point.uMs, point.vMs].every(Number.isFinite)) continue;
+        const key = coordinateKey(point.lat, point.lon);
+        nodes.set(key, point); latitudes.add(Number(point.lat.toFixed(6))); longitudes.add(Number(point.lon.toFixed(6)));
+    }
+    const lats = [...latitudes].sort((a, b) => a - b), lons = [...longitudes].sort((a, b) => a - b);
+    return { nodes, latitudes: lats, longitudes: lons, latStep: minimumStep(lats), lonStep: minimumStep(lons) };
+}
+
+// Bilinear U/V interpolation requires every contributing native grid node; it never extrapolates.
+export function sampleWindGrid(grid, lat, lon) {
+    if (!grid || !Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(grid.latStep) || !Number.isFinite(grid.lonStep)) return null;
+    const latBracket = axisBracket(grid.latitudes, lat, grid.latStep), lonBracket = axisBracket(grid.longitudes, lon, grid.lonStep);
+    if (!latBracket || !lonBracket) return null;
+    const [lat0, lat1] = latBracket, [lon0, lon1] = lonBracket;
+    const latWeight = lat0 === lat1 ? 0 : (lat - grid.latitudes[lat0]) / (grid.latitudes[lat1] - grid.latitudes[lat0]);
+    const lonWeight = lon0 === lon1 ? 0 : (lon - grid.longitudes[lon0]) / (grid.longitudes[lon1] - grid.longitudes[lon0]);
+    let uMs = 0, vMs = 0;
+    for (const [i, j, weight] of [[lat0, lon0, (1 - latWeight) * (1 - lonWeight)],
+        [lat0, lon1, (1 - latWeight) * lonWeight], [lat1, lon0, latWeight * (1 - lonWeight)],
+        [lat1, lon1, latWeight * lonWeight]]) {
+        if (weight <= 1e-12) continue;
+        const point = grid.nodes.get(coordinateKey(grid.latitudes[i], grid.longitudes[j]));
+        if (!point) return null;
+        uMs += point.uMs * weight; vMs += point.vMs * weight;
+    }
+    return { lat, lon, uMs, vMs, ...windFromUV(uMs, vMs) };
+}
+
+export function mergeWindCoverage(previous, next) {
+    if (!previous) return next;
+    if (!next || ['sourceId', 'runTime', 'forecastHour', 'pressureHpa'].some(key => previous[key] !== next[key])) return next;
+    const points = new Map();
+    for (const point of [...(previous.points || []), ...(next.points || [])]) points.set(coordinateKey(point.lat, point.lon), point);
+    const coverageBounds = [...(previous.coverageBounds || [previous.bounds]), ...(next.coverageBounds || [next.bounds])];
+    return { ...next, bounds: { west: Math.min(previous.bounds.west, next.bounds.west), east: Math.max(previous.bounds.east, next.bounds.east),
+        south: Math.min(previous.bounds.south, next.bounds.south), north: Math.max(previous.bounds.north, next.bounds.north) }, coverageBounds, points: [...points.values()] };
+}
+
 export function routeBounds(route) {
     if (!Array.isArray(route) || !route.length || route.length > 2000 || route.some(p =>
         !p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) >= 85 || Math.abs(p.lon) > 180))
@@ -80,17 +167,6 @@ export function utcLabel(value) {
     const date = new Date(value);
     if (!Number.isFinite(date.getTime())) return '—';
     return `${String(date.getUTCDate()).padStart(2,'0')} ${UTC_MONTHS[date.getUTCMonth()]} ${String(date.getUTCFullYear()).padStart(4,'0')} ${String(date.getUTCHours()).padStart(2,'0')}:${String(date.getUTCMinutes()).padStart(2,'0')} UTC`;
-}
-export function utcDateLabel(value) {
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime())) return '—';
-    return `${String(date.getUTCDate()).padStart(2,'0')} ${UTC_MONTHS[date.getUTCMonth()]} ${String(date.getUTCFullYear()).padStart(4,'0')}`;
-}
-export function apiKeyValidityLabel(status = {}) {
-    const detail = status.status === 'valid' && Number.isInteger(status.remainingDays) && status.remainingDays >= 0 ?
-        `${status.remainingDays} jours restants` :
-        ({missing:'absente',expired:'expirée',invalid:'invalide'})[status.status] || 'indisponible';
-    return `Clé API Météo-France : ${detail}`;
 }
 export function formatDataAge(runTime, now = Date.now()) {
     const runMs = Date.parse(runTime), nowMs = typeof now === 'number' ? now : Date.parse(now);

@@ -22,7 +22,7 @@
       "text-warm": true
     },
     "fills": {
-      "#005828": true,
+      "#005828": false,
       "#005D29": false,
       "#0065B7": false,
       "#0074C0": false,
@@ -33,9 +33,9 @@
       "#74B9E3": false,
       "#85878B": false,
       "#9B9CA0": false,
-      "#9CE3F3": true,
+      "#9CE3F3": false,
       "#A243A2": false,
-      "#A8E8FB": true,
+      "#A8E8FB": false,
       "#ABCEEB": false,
       "#D8D9DA": false,
       "#DFF2E1": true,
@@ -45,7 +45,7 @@
       "#FF2E37": false,
       "#FF7D24": false,
       "#FFA32B": true,
-      "#FFBFAA": true,
+      "#FFBFAA": false,
       "#FFEB3D": true,
       "#FFF8C5": false,
       "#FFFBE2": false,
@@ -84,11 +84,11 @@
       "#836C59": true,
       "#9A7E6A": true,
       "#AD44A2": false,
-      "#B0B1B3": true,
+      "#B0B1B3": false,
       "#FF2E37": false,
       "#FF2E3E": false,
       "#FF7D24": false,
-      "#FFFFFF": true
+      "#FFFFFF": false
     }
   }
 }

@@ -48,7 +48,7 @@ const check=async function(){
     assert.deepEqual(Object.fromEntries(Object.entries(restored.rows).map(([key,row])=>[key,row.value])),
         Object.fromEntries(Object.entries(one.rows).map(([key,row])=>[key,row.value])));
     await evaluate(`includeReturnFuel.checked=true;includeReturnFuel.dispatchEvent(new Event('change'));openPrintComposer.click();
-        for(const e of document.querySelectorAll('[data-print-item]')){e.checked=['navlog','calculations'].includes(e.dataset.printItem);e.dispatchEvent(new Event('change',{bubbles:true}));}`);
+        for(const e of document.querySelectorAll('[data-print-item]')){e.checked=['navlog','navigationCalculations','fuelEstimate'].includes(e.dataset.printItem);e.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await until(`!printComposedDocuments.disabled || printCompositionErrors.textContent.length>0`);assert.equal(await evaluate(`printCompositionErrors.textContent`),'');
     assert.equal(await evaluate(`printCompositionPreview.querySelector('iframe').contentDocument.getElementById('calculationWorksheet').textContent===document.getElementById('calculationWorksheet').textContent`),true);
     const html=await evaluate(`printCompositionPreview.querySelector('iframe').contentDocument.documentElement.outerHTML`);

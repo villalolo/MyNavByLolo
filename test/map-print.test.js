@@ -1,7 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { visibleMapPrintPlan, printOverlayCopy, renderVisibleMap, MAP_PRINT_DPI } = require('../js/map-print.mjs');
+const { visibleMapPrintPlan, fitPdfRoutePrintPlan, appendPdfNavigationGeometry,
+    buildMapPrintDocument, printOverlayCopy, renderVisibleMap, MAP_PRINT_DPI,
+    appendPrintTimingMarks, appendMagneticCourseAnnotations } = require('../js/map-print.mjs');
+const { timerTickGeometry } = require('../js/route-time-markers.mjs');
+
+function fakeSvgDocument() {
+    const create = name => ({ name, attrs:{}, children:[], textContent:'',
+        setAttribute(key,value) { this.attrs[key]=String(value); },
+        appendChild(child) { this.children.push(child); } });
+    return { createElementNS: (_namespace,name) => create(name), create };
+}
 
 function planAt(zoom, left, top, width = 1000, height = 650) {
     return visibleMapPrintPlan({ clientWidth: width, clientHeight: height, clientLeft: 1, clientTop: 0,
@@ -35,6 +45,91 @@ test('A4 landscape print maximizes available size at 300 dpi without changing vi
     }
     assert.throws(() => planAt(0, 0, 0));
     assert.throws(() => planAt(1, 0, 0, 0, 650));
+});
+
+test('PDF print plan fits route geometry to its own page when the interactive background is satellite', () => {
+    const width = 900, height = 600;
+    const points = [{ x: 100, y: 200 }, { x: 900, y: 600 }, { x: 1500, y: 800 }];
+    const plan = fitPdfRoutePrintPlan(points, 2000, 1200, width, height);
+    assert.ok(plan.zoom > 0 && plan.zoom <= 5);
+    for (const point of points) {
+        const x = point.x * plan.zoom - plan.left;
+        const y = point.y * plan.zoom - plan.top;
+        assert.ok(x >= 47 && x <= width - 47);
+        assert.ok(y >= 47 && y <= height - 47);
+    }
+});
+
+test('PDF navigation legs stay unfilled and overlay points use the fitted PDF zoom', () => {
+    const makeElement = name => ({ name, attrs:{}, children:[], textContent:'',
+        setAttribute(key,value) { this.attrs[key]=String(value); }, append(child) { this.children.push(child); } });
+    const doc = { createElementNS: (_namespace,name) => makeElement(name) };
+    const svg = makeElement('svg');
+    appendPdfNavigationGeometry(svg, [{ id:'a', x:10, y:20, name:'A' }, { id:'b', x:30, y:50, name:'B' }], 2, doc);
+    const [route, markerA, labelA, markerB] = svg.children;
+    assert.equal(route.name, 'polyline');
+    assert.equal(route.attrs.fill, 'none');
+    assert.equal(route.attrs.points, '20,40 60,100');
+    assert.equal(markerA.attrs.cx, '20'); assert.equal(markerA.attrs.cy, '40');
+    assert.equal(labelA.attrs['data-waypoint-id'], 'a');
+    assert.equal(markerB.attrs.cx, '60'); assert.equal(markerB.attrs.cy, '100');
+});
+
+test('print timing marks reuse calculated timer coordinates and existing PDF tick geometry', () => {
+    const doc=fakeSvgDocument(), svg=doc.create('svg');
+    const waypoints=[{id:'a',x:0,y:0},{id:'b',x:100,y:0}];
+    const marker={legIndex:0,elapsedMinutes:10,fractionAlongLeg:.5,x:50,y:0};
+    appendPrintTimingMarks(svg,{markers:[marker],waypoints,
+        project:wp=>({x:wp.x*2,y:wp.y*2}),projectMarker:m=>({x:m.x*2,y:m.y*2}),
+        pdfZoom:2,doc});
+    assert.equal(svg.children.length,1);
+    assert.equal(svg.children[0].attrs['data-print-timing-marker'],'10');
+    const expected=timerTickGeometry(marker,waypoints,2,false);
+    assert.equal(svg.children[0].children[0].attrs.x1,String(expected.x1));
+    assert.equal(svg.children[0].children[1].attrs.x2,String(expected.x2));
+});
+
+test('print timing marks omit invalid markers and preserve geographic projection for IGN', () => {
+    const doc=fakeSvgDocument(), svg=doc.create('svg');
+    const waypoints=[{x:0,y:0},{x:10,y:0}];
+    const projected=[];
+    appendPrintTimingMarks(svg,{markers:[{legIndex:0,elapsedMinutes:5,x:5,y:0},
+        {legIndex:2,elapsedMinutes:10,x:8,y:0}],waypoints,
+        project:wp=>({x:wp.x,y:wp.y}),projectMarker:marker=>{
+            projected.push(marker); return {x:marker.x+100,y:marker.y+200};
+        },doc});
+    assert.equal(svg.children.length,1);
+    assert.deepEqual(projected,[{legIndex:0,elapsedMinutes:5,x:5,y:0}]);
+    assert.equal(svg.children[0].children[0].attrs.x1,'105');
+});
+
+test('magnetic course annotations reuse Cm, omit invalid legs, and keep physical text size across scales', () => {
+    const doc=fakeSvgDocument(), svg=fakeSvgDocument().create('svg');
+    const waypoints=[{x:0,y:0,magneticHeading:245},{x:100,y:0,magneticHeading:NaN},
+        {x:200,y:0,magneticHeading:360},{x:300,y:0,magneticHeading:12.4},{x:400,y:0}];
+    for (const scale of [1,2,4]) {
+        const target=doc.create('svg');
+        appendMagneticCourseAnnotations(target,{waypoints,project:wp=>({x:wp.x*scale,y:wp.y*scale}),scale,doc});
+        assert.deepEqual(target.children.map(node=>node.textContent),['Cm 245°','Cm 012°']);
+        assert.equal(target.children[0].attrs['data-print-cm-leg'],'0');
+        assert.equal(target.children[1].attrs['data-print-cm-leg'],'3');
+        assert.ok(Math.abs(Number(target.children[0].attrs['font-size'])*scale-8*300/72)<1e-8);
+        assert.ok(Math.abs(Number(target.children[0].attrs.y)*scale-42)<1e-8);
+    }
+    assert.equal(svg.children.length,0);
+});
+
+test('generated print document records its actual renderer background', () => {
+    const create = tagName => ({ tagName, dataset:{}, style:{}, children:[], append(...items) { this.children.push(...items); },
+        appendChild(item) { this.children.push(item); } });
+    const doc = { createElement:create };
+    const canvas = { toDataURL:()=>'data:image/png;base64,source' };
+    const sat = buildMapPrintDocument(canvas, { widthMm:100, heightMm:60 }, 'IGN', doc,
+        { background:'ign-satellite' });
+    const pdf = buildMapPrintDocument(canvas, { widthMm:100, heightMm:60 }, 'PDF', doc,
+        { background:'aviation-pdf' });
+    assert.equal(sat.dataset.mapBackground, 'ign-satellite');
+    assert.equal(pdf.dataset.mapBackground, 'aviation-pdf');
 });
 
 test('print overlay clone uses black ink and white halos without modifying screen graphics', t => {
@@ -94,10 +189,9 @@ test('composed map printing reuses the map document and retired Route actions ar
     const html = fs.readFileSync('index.html', 'utf8');
     assert.doesNotMatch(html, /id="printMap"|id="printNavigation"/);
     assert.match(app, /window.addEventListener\("beforeprint", \(\) => \{\s*prepareNavigationSheet\(\)/);
-    assert.match(app, /buildMapPrintDocument\(canvas, plan, title\)/);
+    assert.match(app, /buildMapPrintDocument\(canvas, plan, title, document, \{ background:/);
     assert.match(source, /createElement\("iframe"\)/);
-    assert.match(source, /routeName.value.trim\(\)/);
-    assert.match(source, /reverseRoute.checked.*" — ROUTE RETOUR"/);
+    assert.match(source, /main\.dataset\.mapBackground = background/);
     assert.doesNotMatch(source, /centerRouteViewport|scrollTo|changeZoom|\.reverse\(/);
     assert.match(source, /@page \{ size: A4 landscape/);
     assert.doesNotMatch(source, /cloneNode\(.*viewer|pdfCanvas/);

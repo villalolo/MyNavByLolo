@@ -41,6 +41,32 @@ export function speedFromBaseFactor(baseFactor) {
     return Number.isFinite(baseFactor) && baseFactor > 0 ? 60 / baseFactor : null;
 }
 
+export function navigationBaseFactors(waypoints, { includeReturn = false,
+    outboundTimeHours = null, returnTimeHours = null } = {}) {
+    if (!Array.isArray(waypoints) || waypoints.length < 2) return { minPerNm: null, minPerKm: null };
+    const legs = waypoints.slice(1);
+    const validLegs = legs.every((wp, index) => Number.isFinite(wp.legDistance) && wp.legDistance >= 0 &&
+        Number.isFinite(wp.legTimeHours) && wp.legTimeHours >= 0 &&
+        Number.isFinite(waypoints[index].groundSpeedKt) && waypoints[index].groundSpeedKt > 0);
+    if (!validLegs) return { minPerNm: null, minPerKm: null };
+
+    const outboundDistanceNm = legs.reduce((sum, wp) => sum + wp.legDistance, 0);
+    const distanceNm = outboundDistanceNm * (includeReturn ? 2 : 1);
+    const timeHours = includeReturn
+        ? outboundTimeHours + returnTimeHours
+        : legs.reduce((sum, wp) => sum + wp.legTimeHours, 0);
+    if (!Number.isFinite(distanceNm) || distanceNm <= 0 || !Number.isFinite(timeHours) || timeHours <= 0 ||
+        (includeReturn && (![outboundTimeHours, returnTimeHours].every(Number.isFinite) ||
+            outboundTimeHours <= 0 || returnTimeHours <= 0)))
+        return { minPerNm: null, minPerKm: null };
+
+    const minutes = timeHours * 60;
+    const minPerNm = minutes / distanceNm;
+    const minPerKm = minutes / (distanceNm * NM_TO_KM);
+    return Number.isFinite(minPerNm) && Number.isFinite(minPerKm)
+        ? { minPerNm, minPerKm } : { minPerNm: null, minPerKm: null };
+}
+
 export function formatEditableNumber(value, maximumDecimals = 6) {
     if (!Number.isFinite(value)) return "";
     return value.toFixed(maximumDecimals).replace(/\.?0+$/, "");
@@ -124,7 +150,8 @@ export function buildNavigationSheet({ name, speedKt, fuelConsumptionLph, windDi
 }
 
 export function buildNavigationSheetWithUnits(options, formatFlightTime) {
-    const { distanceUnit = "NM", speedUnit = "kt", speedKt, waypoints } = options;
+    const { distanceUnit = "NM", speedUnit = "kt", speedKt, waypoints, includeReturn = false,
+        outboundTimeHours = null, returnTimeHours = null } = options;
     const sheet = buildNavigationSheet(options, formatFlightTime);
     const displayedSpeed = speedFromKt(speedKt, speedUnit);
     const baseFactor = baseFactorFromSpeed(displayedSpeed);
@@ -141,6 +168,9 @@ export function buildNavigationSheetWithUnits(options, formatFlightTime) {
     const minutes = legs.reduce((sum, wp) => sum + wp.legTimeHours * 60, 0);
     const factor = validLegs && distance > 0 ? minutes / distance : NaN;
     sheet.averageWindFactor = `${Number.isFinite(factor) ? factor.toFixed(3) : "--"} min/${distanceUnit}`;
+    const navigationFb = navigationBaseFactors(waypoints, { includeReturn, outboundTimeHours, returnTimeHours });
+    sheet.baseFactorMinNm = navigationFb.minPerNm === null ? "—" : navigationFb.minPerNm.toFixed(3);
+    sheet.baseFactorMinKm = navigationFb.minPerKm === null ? "—" : navigationFb.minPerKm.toFixed(3);
     sheet.distanceUnit = distanceUnit;
     sheet.rows.forEach((row, index) => {
         if (index > 0) row[7] = Number.isFinite(waypoints[index].legDistance)

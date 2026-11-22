@@ -24,7 +24,7 @@ function controls() {
 test("ROUTE is the default and exactly one domain is visible", () => {
     const ui = controls();
     assert.equal(selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, ui.buttons, ui.panels), "route");
-    assert.deepEqual(Object.values(ui.panels).map(panel => panel.hidden), [false, true, true, true, true, true, true]);
+    assert.deepEqual(Object.values(ui.panels).map(panel => panel.hidden), [false, true, true, true, true, true, true, true]);
     assert.equal(ui.buttons.route.attributes["aria-selected"], "true");
     assert.equal(ui.buttons.route.classes.has("selected"), true);
 });
@@ -43,6 +43,62 @@ test("ROUTE AIRCRAFT METEO CARTE switching only changes presentation state", () 
         assert.deepEqual(navigationState, before);
     }
     assert.equal(selectSidebarDomain("unknown", ui.buttons, ui.panels), "route");
+});
+
+test("POI domain transitions select the real POI panel without switching to ROUTE or changing navigation", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+    const app = fs.readFileSync(path.join(__dirname, "../js/app.js"), "utf8");
+    const domainsInHtml = [...html.matchAll(/data-domain="([^"]+)"/g)].map(match => match[1]);
+    const panelsInHtml = [...html.matchAll(/data-domain-panel="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(domainsInHtml, [...SIDEBAR_DOMAINS]);
+    assert.deepEqual(panelsInHtml, [...SIDEBAR_DOMAINS]);
+    assert.match(html, /data-domain="poi"[^>]*>POI/);
+    assert.match(html, /id="poiPanel"[^>]*data-domain-panel="poi"[^>]*>[\s\S]*?id="poiManager"/);
+    const poiView = fs.readFileSync(path.join(__dirname, "../js/poi-view.mjs"), "utf8");
+    assert.match(poiView, /data-action="add"/);
+    assert.match(poiView, /data-role="list"/);
+    assert.match(poiView, /data-role="category-toggles"/);
+    assert.match(poiView, /center\.dataset\.action = "center"/);
+    assert.equal((app.match(/mountPoiView\(/g) || []).length, 1, "the POI manager mounts once and does not select tabs during refresh");
+
+    const ui = controls();
+    const navigation = { routeId: "loaded-route", waypointIds: ["wp-a", "wp-b"], zoom: 2.5, scrollLeft: 321, scrollTop: 654 };
+    const originalNavigation = structuredClone(navigation);
+    let weatherSubmode = "tafMetar";
+    const activate = domain => selectSidebarDomain(domain, ui.buttons, ui.panels);
+    const selectArome = () => { weatherSubmode = "arome"; return activate("meteo"); };
+    const assertSelected = domain => {
+        assert.equal(activate(domain), domain);
+        assert.equal(ui.panels[domain].hidden, false);
+        assert.equal(Object.values(ui.panels).filter(panel => !panel.hidden).length, 1);
+        assert.equal(ui.buttons[domain].attributes["aria-selected"], "true");
+        assert.equal(ui.buttons[domain].classes.has("selected"), true);
+        for (const name of SIDEBAR_DOMAINS.filter(name => name !== domain)) {
+            assert.equal(ui.panels[name].hidden, true);
+            assert.equal(ui.buttons[name].attributes["aria-selected"], "false");
+            assert.equal(ui.buttons[name].classes.has("selected"), false);
+        }
+        assert.deepEqual(navigation, originalNavigation);
+    };
+
+    assertSelected("route"); assertSelected("poi"); // ROUTE → POI
+    assertSelected("carte"); assertSelected("poi"); // CARTE → POI
+    assert.equal(selectArome(), "meteo"); assert.equal(weatherSubmode, "arome");
+    assertSelected("poi"); // AROME → POI
+    assert.match(app, /setWeatherMode\(domain === "meteo"\)/);
+    assert.match(app, /const documentActive = active \|\| notamActive \|\| worksheetActive \|\| printActive/);
+    assert.match(app, /map\.hidden = documentActive;/);
+    assert.match(app, /const routeVisible = !mapContainer\.hidden && !\["meteo", "notam", "calculs", "imprimer"\]\.includes\(selectedSidebarDomain\)/);
+    assert.doesNotMatch(app, /\["meteo", "notam", "calculs", "imprimer", "poi"\]/);
+    assertSelected("route"); assertSelected("carte");
+    assert.equal(activate("meteo"), "meteo"); assert.equal(weatherSubmode, "arome"); // POI → AROME
+    assertSelected("poi"); assertSelected("poi"); // repeated POI selection is stable
+
+    // Domain choice is not persisted; a fresh app selects its documented default.
+    assert.doesNotMatch(app, /localStorage\.(?:getItem|setItem)\([^\n]*(?:domain|sidebar)/i);
+    const reloaded = controls();
+    assert.equal(selectSidebarDomain(DEFAULT_SIDEBAR_DOMAIN, reloaded.buttons, reloaded.panels), "route");
+    assert.equal(reloaded.panels.poi.hidden, true);
 });
 
 test("domain panels own the existing single controls", () => {

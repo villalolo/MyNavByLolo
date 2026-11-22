@@ -14,6 +14,7 @@ const viewportRender = require("../js/viewport-render.mjs");
 const pdfContentFilter = require("../js/pdf-content-filter.mjs");
 const waypointOrder = require("../js/waypoint-order.mjs");
 const waypointAltitude = require("../js/waypoint-altitude.mjs");
+const poiMapReadiness = require("../js/poi-map-readiness.mjs");
 const { createServer } = require("../server.js");
 const near = (actual, expected, tolerance = 1e-10) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
 
@@ -325,7 +326,7 @@ test("manual calibration UI validates each click, cancels safely, saves and relo
     let rejectSave = false, puts = 0;
     const context = vm.createContext({
         ...geo, ...navigationSheet, ...windNavigation, ...sidebarDomains, ...viewportRender, ...pdfContentFilter,
-        ...waypointAltitude, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
+        ...waypointAltitude, ...waypointOrder, ...poiMapReadiness, ...require("../js/route-time-markers.mjs"),
         ...require('../js/map-measurement.mjs'),
         Option: function(text, value) { return { textContent: text, value }; },
         pdfjsLib: { GlobalWorkerOptions: {}, OPS: {} },

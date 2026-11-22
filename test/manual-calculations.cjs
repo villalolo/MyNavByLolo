@@ -77,7 +77,7 @@ const check = async function () {
     assert.notEqual(profileChanged.app[1],aircraftChanged.app[1]);
     assert.equal(profileChanged.auditError,false); assert.ok(profileChanged.sheetText.includes('Profil avion : KR2S'));
     await evaluate(`window.printReady=false;openPrintComposer.click();
-        for(const e of document.querySelectorAll('[data-print-item]')){e.checked=e.dataset.printItem==='calculations';e.dispatchEvent(new Event('change',{bubbles:true}));}`);
+        for(const e of document.querySelectorAll('[data-print-item]')){e.checked=['navigationCalculations','fuelEstimate'].includes(e.dataset.printItem);e.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await until(`!printComposedDocuments.disabled || printCompositionErrors.textContent.length>0`);
     await evaluate(`document.querySelector('.printCompositionFrame').contentWindow.print=()=>{window.printReady=true};printComposedDocuments.click()`);
     await until(`window.printReady`);

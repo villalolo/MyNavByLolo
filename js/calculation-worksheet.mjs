@@ -45,8 +45,9 @@ export function renderCalculationWorksheet(container, model) {
         parent.appendChild(element);
         return element;
     };
-    const block = (title, parent = container) => {
+    const block = (title, parent = container, printSection = "navigation") => {
         const section = node("section", undefined, parent, "calculationBlock");
+        section.dataset.calculationPrintSection = printSection;
         node("h2", title, section);
         return section;
     };
@@ -64,10 +65,15 @@ export function renderCalculationWorksheet(container, model) {
     };
     const origin = key => model.sources?.[key] || "Réglage courant";
     container.replaceChildren();
-    node("h1", "CALCULS DE NAVIGATION", container);
-    node("p", `${model.sheet.name} · ${model.waypoints.map(wp => wp.name).join(" → ") || "Aucun waypoint"}`, container);
-    node("p", `Avion : ${model.aircraftLabel || "Aucun profil sélectionné"} · TAS : ${model.sheet.speed} · Vent FROM : ${model.sheet.wind} · DM : ${model.sheet.magneticDeclination}`, container);
-    node("p", "Résultats issus du moteur LoloNavLog. Les substitutions sont arrondies pour la lecture ; le moteur et les totaux conservent la pleine précision. Les caps, VS, distances et ETE utilisent les formats du NavLog.", container, "calculationNote");
+    const navigationNode = (tag, text, className) => {
+        const element = node(tag, text, container, className);
+        element.dataset.calculationPrintSection = "navigation";
+        return element;
+    };
+    navigationNode("h1", "CALCULS DE NAVIGATION");
+    navigationNode("p", `${model.sheet.name} · ${model.waypoints.map(wp => wp.name).join(" → ") || "Aucun waypoint"}`);
+    navigationNode("p", `Avion : ${model.aircraftLabel || "Aucun profil sélectionné"} · TAS : ${model.sheet.speed} · Vent FROM : ${model.sheet.wind} · DM : ${model.sheet.magneticDeclination}`);
+    navigationNode("p", "Résultats issus du moteur LoloNavLog. Les substitutions sont arrondies pour la lecture ; le moteur et les totaux conservent la pleine précision. Les caps, VS, distances et ETE utilisent les formats du NavLog.", "calculationNote");
     const inputs = table(block("Données actuelles"));
     row(inputs, "TAS", origin("speedKt"), model.sheet.speed);
     row(inputs, "Vent FROM / vitesse", `${origin("windDirectionTrueDeg")} / ${origin("windSpeedKt")}`, model.sheet.wind);
@@ -105,7 +111,7 @@ export function renderCalculationWorksheet(container, model) {
     row(totals, "Distance totale", "Somme des distances non arrondies des branches", model.sheet.totalDistance);
     row(totals, "Temps total", "Somme des ETE non arrondis des branches", model.sheet.totalTime);
     row(totals, "Carburant navigation", "Temps cumulé effectif × consommation ; peut différer de l’aller du devis lorsque Route inverse est active", model.sheet.totalFuel);
-    const section = block("DEVIS CARBURANT");
+    const section = block("DEVIS CARBURANT", container, "fuel");
     node("p", "L’aller suit toujours l’ordre enregistré ; le retour suit son inverse. Route inverse change la navigation affichée, pas le devis. Chaque durée est résolue par le même moteur avec le vent actuel.", section, "calculationNote");
     const fp = model.fuelContext;
     const fuel = table(section);
@@ -122,7 +128,7 @@ export function renderCalculationWorksheet(container, model) {
         row(fuel, "Masse carburant", `Densité fixe de l’application : ${FUEL_DENSITY_KG_PER_L} kg/L ; ${number(p?.fuelDepartureL, 6)} L × ${FUEL_DENSITY_KG_PER_L}`, p ? `${p.fuelMassKg.toFixed(1)} kg` : "—");
         if (!p) node("p", "Devis indisponible : durée, consommation ou réserves manquantes / invalides. Une réserve absente n’est pas remplacée par zéro.", section, "calculationNote");
         const mass = model.massContext;
-        const massBody = table(block("MASSE AU DÉCOLLAGE", section));
+        const massBody = table(block("MASSE AU DÉCOLLAGE", section, "fuel"));
         const kg = value => Number.isFinite(value) ? `${value.toFixed(1)} kg` : "Non renseignée — aucun défaut";
         row(massBody, "Masse maxi au décollage", "Valeur courante de l’appareil", kg(mass?.maxTakeoffWeightKg));
         row(massBody, "Poids à vide de l’avion", "Valeur courante de l’appareil", kg(mass?.emptyWeightKg));
@@ -132,7 +138,7 @@ export function renderCalculationWorksheet(container, model) {
         if (!Number.isFinite(mass?.availableWeightKg)) node("p", "Masse disponible indisponible : sélectionner un appareil et renseigner ses masses ainsi qu’un devis carburant complet.", section, "calculationNote");
     }
     const failed = model.checks.filter(check => !check.ok);
-    node("p", failed.length ? `ÉCART D’AUDIT : ${failed.map(c => c.label).join(", ")}` : `Rapprochement : ${model.checks.map(c => c.label).join(", ") || "données incomplètes"}. Résultats affichés directement depuis le NavLog / l’application.`, container, failed.length ? "calculationError" : "calculationNote");
+    navigationNode("p", failed.length ? `ÉCART D’AUDIT : ${failed.map(c => c.label).join(", ")}` : `Rapprochement : ${model.checks.map(c => c.label).join(", ") || "données incomplètes"}. Résultats affichés directement depuis le NavLog / l’application.`, failed.length ? "calculationError" : "calculationNote");
 }
 
 // Isolated browser-print document, like map printing; the same worksheet DOM is cloned.
