@@ -34,7 +34,7 @@ async function apiFixture(t, options = {}) {
 }
 
 test("POI records validate identity, required text, categories, WGS84 boundary values and timestamps", () => {
-    assert.equal(POI_CATEGORIES.length, 17);
+    assert.equal(POI_CATEGORIES.length, 18);
     assert.equal(makePoi("Silo", { category: "silo", latitude: -90, longitude: -180 }).latitude, -90);
     assert.equal(makePoi("Pont", { category: "bridge", latitude: 90, longitude: 180 }).longitude, 180);
     for (const changes of [{ name: " " }, { category: "airport" }, { latitude: -90.01 }, { latitude: 90.01 },
@@ -199,4 +199,42 @@ test("API registration exposes a mountable handler and reports storage failures 
     assert.equal((await f.request("/api/pois")).status, 500);
     const failure = (await f.request("/api/pois" )).data;
     assert.match(failure.error, /catalogue POI/i); assert.equal(failure.code, "POI_STORAGE_ERROR");
+});
+
+test("F2: the « Terrain panne moteur » category has a stable id, its own group and a distinct glyph", async () => {
+    const category = POI_CATEGORIES.find(item => item.id === "engine-failure-field");
+    assert.ok(category);
+    assert.equal(category.label, "Terrain panne moteur");
+    assert.equal(category.group, "Sécurité");
+    assert.equal(POI_CATEGORIES.filter(item => item.group === "Sécurité").length, 1, "its own group");
+    assert.equal(POI_CATEGORIES.filter(item => item.symbol === category.symbol).length, 1, "distinct glyph");
+    // Existing categories keep their ids and order; "other" stays last.
+    assert.deepEqual(POI_CATEGORIES.filter(item => item.id !== "engine-failure-field").map(item => item.id), [
+        "cathedral", "church", "castle", "historic-monument", "factory", "industrial-complex", "chimney", "silo",
+        "roundabout", "interchange", "bridge", "railway-junction", "lake", "reservoir", "dam", "terrain-feature", "other"]);
+    assert.equal(POI_CATEGORIES.at(-1).id, "other");
+
+    const field = makePoi("Champ de secours", { id: "field-1", category: "engine-failure-field" });
+    assert.equal(validatePoi(field).category, "engine-failure-field");
+    const church = makePoi("Église", { id: "church-1", category: "church" });
+    assert.deepEqual(filterPois([field, church], { category: "engine-failure-field" }).map(poi => poi.id), ["field-1"]);
+    assert.deepEqual(filterPois([field, church], { visibleOnly: true, categoryVisibility: { "engine-failure-field": false } })
+        .map(poi => poi.id), ["church-1"]);
+    const { POI_CATEGORY_IDS } = require("../js/poi-model.mjs");
+    assert.ok(POI_CATEGORY_IDS.includes("engine-failure-field"), "the API category allowlist accepts it");
+
+    const { visiblePoiMarkers } = require("../js/poi-overlay.mjs");
+    const project = () => ({ x: 10, y: 10 });
+    assert.equal(visiblePoiMarkers({ pois: [field], project, width: 100, height: 100 }).length, 1);
+    assert.equal(visiblePoiMarkers({ pois: [field], project, width: 100, height: 100,
+        categoryVisibility: { "engine-failure-field": false } }).length, 0);
+
+    const { appendPoiPrintMarkers } = await import("../js/map-print.mjs");
+    const node = () => ({ attributes: {}, children: [], textContent: "",
+        setAttribute(key, value) { this.attributes[key] = value; }, append(...items) { this.children.push(...items); } });
+    const svg = node();
+    appendPoiPrintMarkers(svg, [{ poi: field, point: { x: 5, y: 6 } }], { createElementNS: () => node() });
+    const texts = svg.children[0].children.filter(child => child.textContent);
+    assert.equal(texts[0].textContent, category.symbol, "print uses the category glyph");
+    assert.equal(texts[1].textContent, "Champ de secours");
 });

@@ -18,6 +18,8 @@ export const POI_CATEGORIES = Object.freeze([
     Object.freeze({ id: "reservoir", group: "Géographique", label: "Réservoir", symbol: "◍" }),
     Object.freeze({ id: "dam", group: "Géographique", label: "Barrage", symbol: "▤" }),
     Object.freeze({ id: "terrain-feature", group: "Géographique", label: "Relief remarquable", symbol: "▲" }),
+    // U+FE0E requests the text (monochrome) presentation so the glyph matches the other markers.
+    Object.freeze({ id: "engine-failure-field", group: "Sécurité", label: "Terrain panne moteur", symbol: "⚠︎" }),
     Object.freeze({ id: "other", group: "Autre", label: "Repère personnalisé", symbol: "●" })
 ]);
 export const POI_CATEGORY_IDS = Object.freeze(POI_CATEGORIES.map(category => category.id));

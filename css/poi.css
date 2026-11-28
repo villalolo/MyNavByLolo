@@ -40,6 +40,9 @@
 .poiMapMarker { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .2rem; max-width: 12rem; padding: .15rem .35rem .15rem .15rem; transform-origin: 0 0; border: 1px solid #4c2d00; border-radius: 1rem; background: #fff4c2; color: #211600; box-shadow: 0 1px 4px #0008; font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap; pointer-events: auto; cursor: pointer; }
 .poiMapMarkerGlyph { display: grid; flex: 0 0 1.35rem; width: 1.35rem; height: 1.35rem; place-items: center; border-radius: 50%; background: #e69d22; color: #16100a; font-size: .95rem; }
 .poiMapMarkerLabel { overflow: hidden; text-overflow: ellipsis; }
+/* Forced-landing fields stand out from landmark POIs: red glyph disc with a light glyph. */
+.poiMapMarker[data-category="engine-failure-field"] { border-color: #7a0d14; }
+.poiMapMarker[data-category="engine-failure-field"] .poiMapMarkerGlyph { background: #c62832; color: #fff; }
 .poiMapMarker.isSelected { outline: 3px solid #0878c9; outline-offset: 2px; z-index: 2; }
 #poiMapOverlay { z-index: 4; }
 #routeSatellitePoiOverlay { z-index: 4; }
