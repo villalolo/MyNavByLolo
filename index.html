@@ -17,6 +17,8 @@
 <body>
 
 <header id="toolbar">
+  <!-- CODEX-107: row 1 = map controls, row 2 = flight information. -->
+  <div class="toolbarRow" id="toolbarRowMap">
 
     <strong>LoloNavLog</strong>
 
@@ -29,9 +31,15 @@
       <option value="ign-satellite">Satellite — IGN</option>
     </select>
 
+    <div class="toolbar-separator"></div>
+
     <button id="zoomOut" title="Zoom arrière">−</button>
     <button id="zoomIn" title="Zoom avant">+</button>
     <button id="zoomReset">100%</button>
+    <span id="zoomIndicator">Zoom : 100%</span>
+
+    <div class="toolbar-separator"></div>
+
     <button id="centerRoute">Centrer sur la route</button>
     <button id="ignRefreshVisible" type="button" hidden>Actualiser les images</button>
     <span id="ignCacheStatus" role="status" aria-live="polite" hidden></span>
@@ -100,9 +108,12 @@
         </div>
     </details>
     <button id="calibrateBtn">Calibration</button>
+    <!-- #pdfDisplayFilters and #calibrateBtn are moved into the CARTE sidebar at startup (CODEX-036). -->
 
-    <span id="zoomIndicator">Zoom : 100%</span>
+    <button id="quitApp" type="button" title="Arrêter le serveur et fermer LoloNavLog">Quitter</button>
+  </div>
 
+  <div class="toolbarRow" id="toolbarRowInfo">
     <span id="windIndicator" role="img" aria-label="Vent calme"
           title="Vent : direction d’origine (FROM) ; flèche vers la destination (TO)">
         <svg id="windIndicatorArrow" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" visibility="hidden">
@@ -117,8 +128,7 @@
     <span id="passengerWeightDisplay" hidden></span>
 
     <span id="status">Initialisation...</span>
-
-    <button id="quitApp" type="button" title="Arrêter le serveur et fermer LoloNavLog">Quitter</button>
+  </div>
 
 </header>
 

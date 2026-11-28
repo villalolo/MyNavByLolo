@@ -52,3 +52,6 @@
 2026-11-28 13:26 | AG2_affichage | START | Task R: +, − and 100 % zoom the printed map in IMPRIMER (branch feature/print-zoom from 55d525a) | -
 2026-11-28 13:28 | AG2_affichage | DECISION | Task R: IGN steps reuse the screen buttons' ±0.5 satellite level (100 % → level 13) so print and screen behave alike | nav-advisor
 2026-11-28 13:36 | AG2_affichage | DONE | Task R / CODEX-105: print zoom anchored on the printed view centre, one deferred refresh per burst, ROUTE returns to the printed view; IGN zooms the hidden view with the route-fitted status; 5 new tests, suite 792 tests 787 pass / 0 fail / 5 skip; preview PDF and IGN OK | nav-advisor review
+2026-11-28 13:45 | nav-advisor | START | Task T two-row toolbar | AG1
+2026-11-28 13:45 | AG1 | START | Task T: two-row top toolbar (map controls / flight info), --toolbar-height | -
+2026-11-28 14:12 | AG1 | DONE | Task T / CODEX-107: two-row toolbar, 85 px, workspace flex-fills; no JS height assumptions; suite 794/789/0 fail/5 skip (sequential); preview ROUTE/IGN/MÉTÉO/IMPRIMER/narrow/Quitter OK, no console errors | nav-advisor review

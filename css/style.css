@@ -52,17 +52,56 @@ body {
    TOOLBAR
 -------------------------------------------------- */
 
+/* CODEX-107: two rows (map controls, flight information). --toolbar-height is the
+   normal two-row height; a narrow window may wrap row 1, and the toolbar then grows
+   while #workspace takes exactly the remaining height (screen flex column below). */
+:root { --toolbar-row-height: 42px; --toolbar-height: 85px; }
+
 #toolbar {
-    height: 48px;
+    min-height: var(--toolbar-height);
+    flex: none;
 
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
 
     padding: 0 12px;
 
     background: #202124;
     color: white;
+}
+
+.toolbarRow {
+    min-height: var(--toolbar-row-height);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+#toolbarRowMap {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 5px 0;
+}
+
+#toolbarRowInfo {
+    flex-wrap: nowrap;
+    border-top: 1px solid var(--border-subtle);
+}
+
+#toolbarRowMap > *,
+#toolbarRowInfo > :not(#status) {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+#toolbar [hidden] { display: none !important; }
+
+@media screen {
+    body:not(.navLogPreviewActive) {
+        display: flex;
+        flex-direction: column;
+    }
 }
 
 #toolbar button {
@@ -86,12 +125,19 @@ body {
 }
 
 #zoomIndicator {
-    margin-left: 5px;
     min-width: 110px;
+    font-size: 13px;
+    color: var(--text-secondary);
 }
 
+#toolbar #quitApp { margin-left: auto; }
+
 #status {
-    margin-left: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     color: #ffd54f;
 }
 
@@ -133,7 +179,10 @@ body {
     display: flex;
 
     width: 100%;
-    height: calc(100% - 48px);
+    /* Fallback; on screen the body flex column (CODEX-107) makes it fill exactly the rest. */
+    height: calc(100% - var(--toolbar-height));
+    flex: 1 1 0;
+    min-height: 0;
 }
 
 
@@ -410,11 +459,11 @@ body {
 #toolbar #quitApp { flex: none; white-space: nowrap; font-size: 14px; }
 #mapBackgroundLabel { color: #ddd; white-space: nowrap; font-size: 13px; flex: 0 0 auto; }
 #aromeMapSelect { max-width: 210px; min-width: 155px; flex: 0 0 auto; }
-#ignCacheStatus { max-width: 230px; color: #f0dc58; font-size: 12px; }
+#ignCacheStatus { color: #f0dc58; font-size: 12px; } /* CODEX-107: natural width on one line; row 1 wraps when narrow. */
 #ignRefreshVisible { white-space: nowrap; font-size: 13px; }
 #ignOfflinePanel { position:relative; z-index:30; color:#202124; font-size:13px; }
 #ignOfflinePanel > summary { cursor:pointer; white-space:nowrap; color:#fff; }
-.ignOfflineControls { position:absolute; top:calc(100% + 6px); right:0; width:min(390px,calc(100vw - 24px)); max-height:calc(100vh - 90px); overflow:auto; display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; padding:12px; border:1px solid #9aa0a6; border-radius:7px; background:#fff; box-shadow:0 4px 18px #0004; }
+.ignOfflineControls { position:absolute; top:calc(100% + 6px); right:0; width:min(390px,calc(100vw - 24px)); max-height:calc(100vh - var(--toolbar-height) - 24px); overflow:auto; display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; padding:12px; border:1px solid #9aa0a6; border-radius:7px; background:#fff; box-shadow:0 4px 18px #0004; }
 .ignOfflineControls > small,.ignOfflineControls > button,.ignOfflineControls > #ignOfflineEstimateResult,.ignOfflineProgress,.ignOfflineActions { grid-column:1/-1; }
 .ignOfflineControls small { color:#555; }
 .ignOfflineControls button { padding:5px 9px; }
@@ -758,7 +807,7 @@ body {
 }
 #navLogPreviewToolbar button:hover { background: #896cff; }
 #navLogPreviewContent {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
     overflow: auto;
     padding: 24px;

@@ -4,6 +4,58 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-107 — Two-row top toolbar (2026-11-28)
+
+The top toolbar was one crowded 48 px row. It now has two rows, each a `.toolbarRow` inside `#toolbar`:
+- **Row 1, map controls (`#toolbarRowMap`).** In order:
+  - LoloNavLog, then the Fond selector, the − + 100 % buttons and `#zoomIndicator`, and « Centrer sur la route »;
+  - the contextual controls `#ignRefreshVisible`, `#ignCacheStatus`, `#ignOfflinePanel`, `#weatherRefresh` and `#notamRefresh`;
+  - `#quitApp`, pushed to the far right with `margin-left: auto`.
+  - `.toolbar-separator` divides the logo, Fond, zoom and centre/contextual groups.
+- **Row 2, flight information (`#toolbarRowInfo`).** `#windIndicator`, `#fuelPlanDisplay`, `#passengerWeightDisplay`, then `#status`.
+  - `#status` takes the remaining width on one line and is truncated with `text-overflow: ellipsis`, so it never pushes other controls.
+  - A `--border-subtle` line separates row 2 from row 1.
+
+`#pdfDisplayFilters` and `#calibrateBtn` stay in row 1's markup, because the CODEX-036 startup code moves them into CARTE by id. It was checked in the browser that they end up in CARTE.
+
+No ids, behaviour or JavaScript changed. Only `index.html` (`#toolbar`) and `css/style.css` changed.
+
+**Height.**
+- `--toolbar-row-height: 42px` and `--toolbar-height: 85px` (two rows plus the 1 px line). The toolbar has `min-height: var(--toolbar-height)`.
+- On screen, `body` is a flex column (except while the NavLog preview is active), `#toolbar` is `flex: none`, and `#workspace` is `flex: 1 1 0; min-height: 0`. The map, the sidebar and every central view therefore fill exactly the remaining height, even when row 1 wraps.
+- `#workspace` keeps `height: calc(100% - var(--toolbar-height))` as a fallback; the hard-coded `48px` is gone.
+- The `.domainButton` `min-height: 48px` is unrelated and unchanged.
+- **No JavaScript assumes a toolbar height.** A grep for 48 found only `fitSatelliteView`/`fitPdfRoutePrintPlan` padding and AROME constants.
+- The `.ignOfflineControls` max-height now uses `var(--toolbar-height)`.
+
+**Spacing.**
+- Gaps between controls are 10 px.
+- Every toolbar child except `#status` has `flex-shrink: 0` and `white-space: nowrap`.
+- `#toolbar [hidden]` is `display: none`, so hidden contextual controls leave no gap.
+- `#ignCacheStatus` lost its 230 px `max-width`: with `nowrap`, its text overflowed into the offline panel's summary.
+- Row 1 may wrap. At 1100 px with the IGN controls shown, it takes two lines and the toolbar grows to 121 px, with no overflow and no page scroll.
+
+**Unchanged.** Print rules hide every body child except `#navLogPreview`, so print output is unchanged. The `#ignOfflinePanel` dropdown still opens over the map, on top of it.
+
+**Tests.** `test/toolbar-layout.test.js` checks the HTTP-served page:
+- the two rows, which controls are in which row and in what order;
+- `#quitApp` last in row 1 and `#status` last in row 2;
+- each id appears once, and there are three separators;
+- the height variable, the flex fill, the single-line `#status` and the unchanged print hiding.
+
+Existing toolbar tests (satellite-served, routes, app-shutdown) pass unchanged.
+- Sequential suite (`node --test --test-concurrency=1`): 794 tests, 789 pass, 0 fail, 5 skipped.
+- With `npm.cmd test`, `meteo-france-api-key.test.js` is reported failing on a runner IPC « Unable to deserialize cloned data » error. Its 25 tests pass when run alone and sequentially.
+
+**Visual check** in the preview pane, on the branch server, with the lfng-lfme route loaded read-only:
+- ROUTE at 1600×900: wind, fuel and weight are in row 2. The toolbar is 85 px; the workspace runs from 85 to 900 px with no page scroll.
+- IGN: the contextual buttons and the cache status are in row 1, and the offline panel opens on top of the map.
+- MÉTÉO: « Actualiser » is in row 1 (`/api/weather` was stubbed in the page).
+- IMPRIMER: the view runs from 85 to 900 px.
+- Narrow window (1100 px): row 1 wraps cleanly.
+- The Quitter dialog opens and cancels.
+- No console errors.
+
 ## CODEX-105 — +, − and 100 % zoom the printed map in IMPRIMER (2026-11-28)
 
 This supersedes the « +, − and 100 % in IMPRIMER (not changed) » note of CODEX-102.
