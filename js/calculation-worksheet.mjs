@@ -1,4 +1,5 @@
-import { buildNavigationSheetWithUnits, formatFuelLiters, formatEditableNumber, distanceFromNM } from "./navigation-sheet.mjs";
+import { buildNavigationSheetWithUnits, formatFuelLiters, formatEditableNumber, distanceFromNM,
+    speedFromKt, baseFactorFromSpeed } from "./navigation-sheet.mjs";
 import { FUEL_MARGIN_FACTOR, FUEL_DENSITY_KG_PER_L, formatFuelPlan, formatAvailablePassengerWeightKg } from "./fuel-plan.mjs";
 import { APPLICATION_TITLE } from "./document-title.mjs";
 
@@ -8,14 +9,26 @@ const close = (a, b) => a === b || (Number.isFinite(a) && Number.isFinite(b) && 
 // Read the authoritative, already calculated effective route. No navigation is solved here.
 export function buildCalculationWorksheet(options, formatFlightTime) {
     const sheet = buildNavigationSheetWithUnits(options, formatFlightTime);
+    // F3: Fb = 60 / displayed TAS (min/NM for kt, min/km for km/h, as in AIRCRAFT);
+    // Fv = leg ETE minutes / leg distance in the selected distance unit (as the printed Fv moyen).
+    const distanceUnit = options.distanceUnit || "NM", speedUnit = options.speedUnit || "kt";
+    const displayedSpeed = speedFromKt(options.speedKt, speedUnit);
+    const baseFactor = baseFactorFromSpeed(displayedSpeed);
+    const baseFactorUnit = speedUnit === "km/h" ? "min/km" : "min/NM";
     const legs = options.waypoints.slice(1).map((end, index) => {
         const start = options.waypoints[index];
+        const distance = Number.isFinite(end.legDistance) ? distanceFromNM(end.legDistance, distanceUnit) : NaN;
+        const minutes = Number.isFinite(end.legTimeHours) ? end.legTimeHours * 60 : NaN;
+        const windFactor = Number.isFinite(minutes) && minutes >= 0 && distance > 0 ? minutes / distance : null;
         return { start, end, distanceNM: end.legDistance, timeHours: end.legTimeHours,
             fuelL: end.legFuelLiters, trueTrack: start.trueTrack, trueHeading: start.trueHeading,
             magneticHeading: start.magneticHeading, groundSpeedKt: start.groundSpeedKt,
-            wind: start.windCalculation, display: { rv: sheet.rows[index][3], cv: sheet.rows[index][4],
+            wind: start.windCalculation, baseFactor, windFactor, legMinutes: minutes, legDistanceInUnit: distance,
+            display: { rv: sheet.rows[index][3], cv: sheet.rows[index][4],
                 cm: sheet.rows[index][5], gs: sheet.rows[index][6], distance: sheet.rows[index + 1][7],
-                ete: sheet.rows[index + 1][9], fuel: formatFuelLiters(end.legFuelLiters) } };
+                ete: sheet.rows[index + 1][9], fuel: formatFuelLiters(end.legFuelLiters),
+                fb: baseFactor === null ? "—" : `${baseFactor.toFixed(3)} ${baseFactorUnit}`,
+                fv: windFactor === null ? "—" : `${windFactor.toFixed(3)} min/${distanceUnit}` } };
     });
     const last = options.waypoints.at(-1);
     const checks = [];
@@ -33,7 +46,7 @@ export function buildCalculationWorksheet(options, formatFlightTime) {
     if (fp?.plan) checks.push({ label: "devis carburant", ok: options.fuelPlanText === formatFuelPlan(fp.plan) });
     if (Number.isFinite(options.massContext?.availableWeightKg)) checks.push({ label: "disponible équipage + bagages",
         ok: options.massContext.availableWeightText === formatAvailablePassengerWeightKg(options.massContext.availableWeightKg) });
-    return { ...options, sheet, legs, checks };
+    return { ...options, sheet, legs, checks, displayedSpeed, speedUnit, baseFactorUnit };
 }
 
 export function renderCalculationWorksheet(container, model) {
@@ -105,11 +118,14 @@ export function renderCalculationWorksheet(container, model) {
         row(body, "Cap magnétique CM", `CM = normaliser(CV − DM) ; ${number(leg.trueHeading)}° − (${number(model.magneticDeclinationDeg)}°). DM Est positive / Ouest négative`, leg.display.cm);
         row(body, "Temps ETE", `Distance NM / VS kt = ${number(leg.distanceNM, 6)} / ${number(leg.groundSpeedKt, 6)} = ${number(leg.timeHours, 6)} h ; affichage arrondi à la seconde`, leg.display.ete);
         if (!Number.isFinite(leg.timeHours)) node("p", "ETE indisponible : le moteur ne propage plus les temps après une branche invalide.", section, "calculationNote");
+        row(body, "Facteur de base Fb", `Fb = 60 / TAS = 60 / ${number(model.displayedSpeed)} ${model.speedUnit} (sans vent)`, leg.display.fb);
+        row(body, "Facteur vent Fv", `Fv = ETE min / distance = ${number(leg.legMinutes, 4)} min / ${number(leg.legDistanceInUnit, 4)} ${model.sheet.distanceUnit} (avec vent)`, leg.display.fv);
         row(body, "Carburant branche", `ETE h × consommation L/h = ${number(leg.timeHours, 6)} × ${number(model.fuelConsumptionLph)}`, leg.display.fuel);
     });
     const totals = table(block("TOTAL NAVIGATION"));
     row(totals, "Distance totale", "Somme des distances non arrondies des branches", model.sheet.totalDistance);
     row(totals, "Temps total", "Somme des ETE non arrondis des branches", model.sheet.totalTime);
+    row(totals, "Fv moyen", `Somme des ETE non arrondis (min) / distance totale (${model.sheet.distanceUnit}) ; même valeur que le NavLog imprimé`, model.sheet.averageWindFactor);
     row(totals, "Carburant navigation", "Temps cumulé effectif × consommation ; peut différer de l’aller du devis lorsque Route inverse est active", model.sheet.totalFuel);
     const section = block("DEVIS CARBURANT", container, "fuel");
     node("p", "L’aller suit toujours l’ordre enregistré ; le retour suit son inverse. Route inverse change la navigation affichée, pas le devis. Chaque durée est résolue par le même moteur avec le vent actuel.", section, "calculationNote");

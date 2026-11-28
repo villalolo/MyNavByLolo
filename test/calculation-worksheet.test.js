@@ -81,7 +81,47 @@ test("one leg reads the existing engine and NavLog display without mutating wayp
     buildCalculationWorksheet(options, formatTime);
     assert.deepEqual(options.waypoints, before);
     assert.deepEqual(model.legs[0].display, { rv: model.sheet.rows[0][3], cv: model.sheet.rows[0][4], cm: model.sheet.rows[0][5],
-        gs: model.sheet.rows[0][6], distance: model.sheet.rows[1][7], ete: model.sheet.rows[1][9], fuel: formatFuelLiters(options.waypoints[1].legFuelLiters) });
+        gs: model.sheet.rows[0][6], distance: model.sheet.rows[1][7], ete: model.sheet.rows[1][9], fuel: formatFuelLiters(options.waypoints[1].legFuelLiters),
+        fb: `${(60 / 80).toFixed(3)} min/NM`,
+        fv: `${(options.waypoints[1].legTimeHours * 60 / options.waypoints[1].legDistance).toFixed(3)} min/NM` });
+});
+
+test("F3: per-leg Fb and Fv use full-precision engine values and the selected units", () => {
+    for (const unit of ["NM", "km"]) {
+        const { options, model } = fixture({ unit });
+        model.legs.forEach((leg, index) => {
+            const end = options.waypoints[index + 1];
+            const expectedFv = end.legTimeHours * 60 / distanceFromNM(end.legDistance, unit);
+            assert.equal(leg.windFactor, expectedFv);
+            assert.equal(leg.display.fv, `${expectedFv.toFixed(3)} min/${unit}`);
+            assert.equal(leg.baseFactor, 60 / 80);
+            assert.equal(leg.display.fb, "0.750 min/NM", "Fb follows the speed unit, not the distance unit");
+        });
+    }
+    // km/h speed unit → Fb in min/km from the displayed TAS (80 kt × 1.852).
+    const { options } = fixture();
+    const kmh = buildCalculationWorksheet({ ...options, speedUnit: "km/h" }, formatTime);
+    assert.equal(kmh.legs[0].display.fb, `${(60 / (80 * 1.852)).toFixed(3)} min/km`);
+    // TOTAL Fv moyen is exactly the printed NavLog value: total minutes / total distance.
+    const { options: total, model } = fixture();
+    const legs = total.waypoints.slice(1);
+    const fvMean = legs.reduce((s, wp) => s + wp.legTimeHours * 60, 0) / legs.reduce((s, wp) => s + wp.legDistance, 0);
+    assert.equal(model.sheet.averageWindFactor, `${fvMean.toFixed(3)} min/NM`);
+    // Headwind/tailwind legs differ from Fb; with no wind Fv equals Fb.
+    const calm = fixture({ wind: 0 }).model;
+    for (const leg of calm.legs) assert.equal(leg.display.fv, leg.display.fb);
+});
+
+test("F3: unavailable legs show « — » for Fv and missing TAS shows « — » for Fb", () => {
+    const { options } = fixture();
+    const broken = structuredClone(options.waypoints);
+    broken[1].legTimeHours = null;
+    broken[2].legDistance = 0;
+    const model = buildCalculationWorksheet({ ...options, waypoints: broken }, formatTime);
+    assert.equal(model.legs[0].display.fv, "—");
+    assert.equal(model.legs[1].display.fv, "—");
+    const noTas = buildCalculationWorksheet({ ...options, speedKt: null }, formatTime);
+    assert.equal(noTas.legs[0].display.fb, "—");
 });
 
 for (const [key, owner, property] of [["trueTrack", 0, "trueTrack"], ["trueHeading", 0, "trueHeading"],
@@ -154,6 +194,15 @@ function render(model) {
     const text = node => [node.textContent || "", ...node.children.map(text)].join("\n");
     return text(element);
 }
+test("F3: the rendered worksheet (also cloned for print) shows Fb and Fv per leg and Fv moyen in the total", () => {
+    const { model } = fixture();
+    const text = render(model);
+    assert.equal(text.match(/Facteur de base Fb/g).length, model.legs.length);
+    assert.equal(text.match(/Facteur vent Fv/g).length, model.legs.length);
+    for (const leg of model.legs) { assert.ok(text.includes(leg.display.fb)); assert.ok(text.includes(leg.display.fv)); }
+    assert.match(text, /Fv moyen/);
+    assert.ok(text.includes(model.sheet.averageWindFactor));
+});
 test("source labels distinguish profile, user entry, fixed defaults and absent reserves", () => {
     const text = render(fixture().model);
     assert.match(text, /Profil avion : Test/); assert.match(text, /Valeur saisie/);
