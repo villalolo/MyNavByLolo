@@ -185,3 +185,27 @@ test('CODEX-103: no transform or beyond the transform validity is still refused;
     assert.match(app, /target\.adjusted \? "Vue ajustée au bord de la carte PDF\."/);
     assert.doesNotMatch(app, /son centre dépasse les limites de la page PDF/);
 });
+
+// CODEX-104: PDF → IGN uses the actual viewport centre even beyond the page (map smaller than the viewer).
+test('CODEX-104: a low-zoom view whose centre lies beyond the page switches to IGN and comes back unchanged', () => {
+    const wide = { transform, scrollLeft:0, scrollTop:0, width:3000, height:2000, zoom:0.5, pageWidth, pageHeight };
+    const view = readPdfGeographicViewport(wide);
+    assert.equal(view.ok, true, 'formerly refused as pdf-page-boundary');
+    assert.deepEqual(view.pdfCenter, { x:3000, y:2000 }, 'beyond the 2863×1871 page');
+    assert.equal(view.centerExtrapolated, true);
+    const satelliteZoom = geographicZoomForPdfViewport(transform, view.center, view.pdfZoom);
+    const back = fitPdfViewportToGeographicView({ transform, center:view.center, satelliteZoom,
+        width:3000, height:2000, pageWidth, pageHeight });
+    assert.equal(back.ok, true);
+    assert.equal(back.adjusted, false, 'same view, no adjustment message');
+    assert.ok(Math.abs(back.zoom - 0.5) < 1e-9);
+    assert.deepEqual([back.left, back.top], [0, 0]);
+});
+
+test('CODEX-104: PDF → IGN is refused only without a position: no transform, beyond 10°, non-finite', () => {
+    const base = { transform, scrollLeft:0, scrollTop:0, width:600, height:450, zoom:1, pageWidth, pageHeight };
+    assert.equal(readPdfGeographicViewport({ ...base, transform:null }).ok, false);
+    assert.equal(readPdfGeographicViewport({ ...base, scrollLeft:5e6 }).reason, 'outside-calibration');
+    assert.equal(readPdfGeographicViewport({ ...base, scrollTop:NaN }).ok, false);
+    assert.doesNotMatch(fs.readFileSync('js/route-map-viewport.mjs', 'utf8'), /pdf-page-boundary/);
+});

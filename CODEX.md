@@ -4,6 +4,30 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-104 — PDF → IGN switch accepts a viewport centre beyond the page (2026-11-28)
+
+This is the PDF → IGN counterpart of CODEX-103 and removes the last `pdf-page-boundary` refusal.
+
+**Problem.** `readPdfGeographicViewport()` refused the switch with `pdf-page-boundary` when the PDF viewport centre lay beyond the page. This happens when the map is smaller than the viewer at low zoom: at 50 % (the minimum), when the viewer is wider than 2863 px or taller than 1871 px.
+
+**Fix** (`js/route-map-viewport.mjs`):
+- The actual viewport centre is used, wherever it lies. Following CODEX-098, it is converted like any position and flagged `centerExtrapolated`, so `app.js` shows the existing « Centre et échelle conservés · position approximative (vue extrapolée hors zone calibrée). ».
+- The switch is refused only when there is no position: no transform, non-finite values, or beyond the transform's 10° validity (`outside-calibration`).
+- In `fitPdfViewportToGeographicView()` (CODEX-103), `adjusted` now means the visible PDF centre ends up more than a quarter of the viewport away from the requested one.
+- Returning from such a view (centre beyond the page, scroll 0/0) therefore restores the same PDF view without « Vue ajustée au bord de la carte PDF. ». A view truly off the chart still gets that message.
+
+**Tests** (`test/route-map-viewport.test.js`):
+- A 3000×2000 viewer at 50 % (centre 3000/2000, beyond the page) switches with `centerExtrapolated`. It comes back at 50 % and scroll 0/0, not adjusted.
+- Without a transform, with a centre beyond 10°, or with non-finite values, the switch is still refused.
+- No `pdf-page-boundary` remains in the module.
+
+Full suite: 787 tests, 782 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001, window emulated at 3600×2400):
+- At 50 % the 1431×935 map sits in a 3189×2352 viewer, with its centre beyond the page.
+- PDF → IGN was accepted with the approximate-position message, and IGN → PDF came back at 50 % and scroll 0/0 with the same message.
+- The console showed 26 × 503 `IGN_RETRY_DELAY` for IGN tiles at zoom 9 far north of the local cache. IGN is unreachable from this sandbox, and the very large window requested uncached areas. This is the existing cache-miss behaviour, not this change.
+
 ## CODEX-103 — IGN → PDF switch clamps to the page edge instead of refusing (2026-11-28)
 
 This supersedes the `pdf-page-boundary` refusal of the IGN → PDF switch in CODEX-087/098.
