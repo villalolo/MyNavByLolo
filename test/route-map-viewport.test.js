@@ -102,7 +102,10 @@ test('CODEX-098: extrapolated centers transfer as approximate views; off-page ce
     assert.ok(Math.abs(back.centerPdf.x - 300) < 1e-6 && Math.abs(back.centerPdf.y - 300) < 1e-6, 'round trip keeps the view');
     assert.equal(inside.centerExtrapolated, false);
     assert.equal(pdfTarget({ latitude:44.4, longitude:3.9 }, 13).ok, true);
-    assert.equal(pdfTarget({ latitude:46, longitude:3.9 }, 13).reason, 'pdf-page-boundary');
+    // CODEX-103: an off-page centre is clamped to the page instead of being refused.
+    const offPage = pdfTarget({ latitude:46, longitude:3.9 }, 13);
+    assert.equal(offPage.ok, true);
+    assert.equal(offPage.adjusted, true);
     assert.equal(fitPdfViewportToGeographicView({ transform:null, center:{ latitude:43.6, longitude:3.9 }, satelliteZoom:13,
         width:600, height:450, pageWidth, pageHeight }).reason, 'outside-calibration');
 });
@@ -138,4 +141,47 @@ test('viewport handoff leaves navigation data and map filter state untouched', (
     const transition = app.slice(app.indexOf('mapBackgroundSelect.addEventListener("change"'),
         app.indexOf('const offlineEls='));
     assert.doesNotMatch(transition, /waypoints\s*=|\.x\s*=|\.y\s*=|pdfDetailedFilterState\s*=|applyPdfFilterState/);
+});
+
+// CODEX-103: IGN → PDF never traps the user on IGN unless there is no PDF position at all.
+test('CODEX-103: the startup top-left view comes back although IGN mode has a scrollbar-wider viewer', () => {
+    // PDF mode: 598×705 viewer (scrollbars), scroll 0/0 at 100 %. IGN mode: the same viewer is 613×720.
+    const start = readPdfGeographicViewport({ transform, scrollLeft:0, scrollTop:0, width:598, height:705, zoom:1, pageWidth, pageHeight });
+    assert.equal(start.ok, true);
+    const satelliteZoom = geographicZoomForPdfViewport(transform, start.center, start.pdfZoom);
+    const back = fitPdfViewportToGeographicView({ transform, center:start.center, satelliteZoom, width:613, height:720, pageWidth, pageHeight });
+    assert.equal(back.ok, true, 'formerly refused as pdf-page-boundary');
+    assert.equal(back.adjusted, false, 'the centre itself is on the page: no adjustment message');
+    assert.ok(Math.abs(back.centerPdf.x - 299) < 1e-6 && Math.abs(back.centerPdf.y - 352.5) < 1e-6);
+    assert.ok(Math.abs(back.zoom - 1) < 1e-9);
+    assert.ok(back.left < 1e-6 && back.top < 1e-6);
+    // renderMap() with the PDF-mode viewer puts the scroll back exactly where it was.
+    assert.ok(Math.max(0, back.centerPdf.x * back.zoom - 598 / 2) < 1e-6);
+    assert.ok(Math.max(0, back.centerPdf.y * back.zoom - 705 / 2) < 1e-6);
+});
+
+test('CODEX-103: a centre far off the page is clamped to the page edge at the equivalent zoom', () => {
+    const { pdfToGeographic } = require('../js/geography.mjs');
+    const reference = pdfToGeographic(transform, 1400, 900);
+    const satelliteZoom = 11.5;
+    const inside = pdfTarget(reference, satelliteZoom);
+    for (const center of [{ latitude:46, longitude:3.9 }, { latitude:42.2, longitude:2.2 }, { latitude:43.7, longitude:7.5 }]) {
+        const result = pdfTarget(center, satelliteZoom);
+        assert.equal(result.ok, true);
+        assert.equal(result.adjusted, true);
+        assert.ok(result.centerPdf.x >= 0 && result.centerPdf.x <= pageWidth && result.centerPdf.y >= 0 && result.centerPdf.y <= pageHeight);
+        assert.ok([0, pageWidth].includes(result.centerPdf.x) || [0, pageHeight].includes(result.centerPdf.y), 'clamped onto an edge');
+        assert.ok(result.left >= 0 && result.top >= 0 && result.left <= pageWidth * result.zoom && result.top <= pageHeight * result.zoom);
+        assert.ok(Math.abs(result.zoom / inside.zoom - 1) < 0.05, 'equivalent scale is kept');
+    }
+    assert.equal(pdfTarget({ latitude:46, longitude:3.9 }, satelliteZoom).centerPdf.y, 0, 'north of the page clamps to the top edge');
+});
+
+test('CODEX-103: no transform or beyond the transform validity is still refused; the app shows the adjusted status', () => {
+    assert.equal(fitPdfViewportToGeographicView({ transform:null, center:{ latitude:43.6, longitude:3.9 }, satelliteZoom:13,
+        width:600, height:450, pageWidth, pageHeight }).reason, 'outside-calibration');
+    assert.equal(pdfTarget({ latitude:60, longitude:3.9 }, 13).reason, 'outside-calibration');
+    const app = fs.readFileSync('js/app.js', 'utf8');
+    assert.match(app, /target\.adjusted \? "Vue ajustée au bord de la carte PDF\."/);
+    assert.doesNotMatch(app, /son centre dépasse les limites de la page PDF/);
 });

@@ -4,6 +4,43 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-103 — IGN → PDF switch clamps to the page edge instead of refusing (2026-11-28)
+
+This supersedes the `pdf-page-boundary` refusal of the IGN → PDF switch in CODEX-087/098.
+
+**Problem.** Right after startup, with no route and the PDF view at the top-left corner, Fond IGN → PDF was refused with « Vue satellite conservée : son centre dépasse les limites de la page PDF. ». A user who panned IGN off the chart was trapped on IGN in the same way.
+
+**Root cause** (measured in the pane at 1024×768):
+- In PDF mode `#viewer` has scrollbars (598×705). In IGN mode it has `overflow:hidden` and is 613×720.
+- `fitPdfViewportToGeographicView()` computed the scroll target with the IGN-mode size: 299 − 613/2 = −7.5. It clamped that to 0, and the visible centre moved by 7.5 PDF units.
+- A strict 1e-5 check on that clamped centre then refused the switch.
+- With the PDF-mode size the same view round-trips exactly. The satellite view itself, from `ensureRouteSatelliteMap(view)`, was correct.
+
+**Fix** (`js/route-map-viewport.mjs`, `js/app.js`):
+- `validPdfCenter()` is replaced by `pagePdfCenter()`. It maps the geographic centre to the PDF page, checks the round trip, and clamps the point to the page. `adjusted` says the centre itself was off the page.
+- The 1e-5 check on the scroll-clamped centre is removed. The scroll is clamped like any PDF view, and `renderMap({ centerPdf })` re-clamps with the real PDF-mode viewer, so the startup view comes back exactly at scroll 0/0.
+- The equivalent zoom is kept (the existing 50–500 % limits still apply).
+- When `adjusted` is true, the status is « Vue ajustée au bord de la carte PDF. ».
+- The switch is refused only with `outside-calibration`: no transform, beyond the transform's 10° validity, or a failed round trip. The message is « Vue satellite conservée : son centre ne peut pas être converti en position PDF. ».
+
+**Not changed.**
+- The PDF → IGN direction (`readPdfGeographicViewport()`) keeps its own `pdf-page-boundary` refusal, used when the PDF viewport centre lies beyond the page (a map smaller than the viewer).
+- Calibration, navigation maths and the other CODEX-087 rules are unchanged.
+
+**Tests** (`test/route-map-viewport.test.js`):
+- The startup case (598×705 PDF viewer, 613×720 IGN viewer) is accepted, not adjusted, and comes back at centre 299/352.5, zoom 1, scroll 0/0.
+- Three centres far off the page are accepted, adjusted and clamped onto an edge, at the equivalent zoom. North of the page clamps to the top edge.
+- No transform, or a centre beyond the 10° validity, is still refused.
+- App wiring: the adjusted status is present and the old message is gone.
+- The CODEX-098 assertion for an off-page centre now expects acceptance with `adjusted`.
+
+Full suite: 785 tests, 780 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001):
+- Startup, then IGN, then PDF went back to the PDF view at scroll 0/0 and 100 %.
+- IGN zoomed out and panned far south-west, off the chart (Pyrenees), then PDF: the switch is accepted at 70 %. The view is clamped to the bottom-left of the page with « Vue ajustée au bord de la carte PDF. ».
+- No failed requests on the tested page. The console still held three 503s from an earlier AROME catalogue call.
+
 ## CODEX-102 — « Centrer sur la route » in IMPRIMER re-frames the printed map (2026-11-28)
 
 **Problem.** In IMPRIMER, « Centrer sur la route » did not change the print preview. Root cause:

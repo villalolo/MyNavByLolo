@@ -1077,16 +1077,16 @@ mapBackgroundSelect.addEventListener("change", () => {
                 center: satelliteView.center, satelliteZoom: satelliteView.zoom,
                 width: viewer.clientWidth, height: viewer.clientHeight,
                 pageWidth: pageAtScaleOne.width, pageHeight: pageAtScaleOne.height });
+            // CODEX-103: only a centre with no PDF position at all keeps IGN; an off-page centre is clamped.
             if (!target.ok) {
                 mapBackgroundSelect.value = "ign-satellite";
-                status.textContent = target.reason === "outside-calibration"
-                    ? "Vue satellite conservée : son centre ne peut pas être converti en position PDF."
-                    : "Vue satellite conservée : son centre dépasse les limites de la page PDF.";
+                status.textContent = "Vue satellite conservée : son centre ne peut pas être converti en position PDF.";
                 return;
             }
             zoom = target.zoom;
             pendingRoutePdfViewport = { centerPdf: target.centerPdf,
-                warning: target.centerExtrapolated || !target.coverageCalibrated
+                warning: target.adjusted ? "Vue ajustée au bord de la carte PDF."
+                    : target.centerExtrapolated || !target.coverageCalibrated
                     ? "Centre et échelle conservés · position approximative (vue extrapolée hors zone calibrée)."
                     : transitionWarning };
         }

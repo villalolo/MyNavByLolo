@@ -15,13 +15,17 @@ function metersPerPdfUnit(transform, latitude) {
     return Number.isFinite(value) && value > 0 ? value : null;
 }
 
-function validPdfCenter(transform, center, pageWidth, pageHeight) {
+// CODEX-103: the PDF position of a geographic centre, clamped to the page. `adjusted` says the centre
+// itself lay outside the page. Null only when there is no PDF position at all (no transform, beyond the
+// transform's 10° validity, or a failed round trip).
+function pagePdfCenter(transform, center, pageWidth, pageHeight) {
     const point = center && geographicToMap(transform, center.latitude, center.longitude);
-    if (!point || point.x < 0 || point.y < 0 || point.x > pageWidth || point.y > pageHeight) return null;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
     const roundTrip = pdfToGeographic(transform, point.x, point.y);
     if (!roundTrip || Math.abs(roundTrip.latitude - center.latitude) > 1e-5 ||
         Math.abs(roundTrip.longitude - center.longitude) > 1e-5) return null;
-    return point;
+    const clamped = { x: Math.max(0, Math.min(pageWidth, point.x)), y: Math.max(0, Math.min(pageHeight, point.y)) };
+    return { point: clamped, adjusted: clamped.x !== point.x || clamped.y !== point.y };
 }
 
 // Informational only (CODEX-098): an extrapolated corner makes the view approximate, not invalid.
@@ -63,11 +67,9 @@ export function fitPdfViewportToGeographicView({ transform, center, satelliteZoo
     if (![width, height, pageWidth, pageHeight, satelliteZoom, minZoom, maxZoom].every(Number.isFinite) ||
         width <= 0 || height <= 0 || pageWidth <= 0 || pageHeight <= 0 || minZoom <= 0 || maxZoom < minZoom)
         return { ok: false, reason: "invalid-viewport-dimensions" };
-    const pdfCenter = validPdfCenter(transform, center, pageWidth, pageHeight);
-    if (!pdfCenter) {
-        const raw = center && geographicToMap(transform, center.latitude, center.longitude);
-        return { ok: false, reason: raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) ? "pdf-page-boundary" : "outside-calibration" };
-    }
+    const located = pagePdfCenter(transform, center, pageWidth, pageHeight);
+    if (!located) return { ok: false, reason: "outside-calibration" };
+    const pdfCenter = located.point;
     const meters = metersPerPdfUnit(transform, center.latitude);
     if (!meters) return { ok: false, reason: "invalid-calibration-scale" };
     const cos = Math.cos(center.latitude * Math.PI / 180);
@@ -77,12 +79,11 @@ export function fitPdfViewportToGeographicView({ transform, center, satelliteZoo
     const mapWidth = pageWidth * zoom, mapHeight = pageHeight * zoom;
     const left = Math.max(0, Math.min(Math.max(0, mapWidth - width), pdfCenter.x * zoom - width / 2));
     const top = Math.max(0, Math.min(Math.max(0, mapHeight - height), pdfCenter.y * zoom - height / 2));
+    // The scroll is clamped to the page like any PDF view; a centre close to the edge (or a viewer that is
+    // a scrollbar wider in IGN mode) no longer refuses the switch. renderMap() re-clamps with the real size.
     const actualCenter = pdfToGeographic(transform, (left + width / 2) / zoom, (top + height / 2) / zoom);
-    if (!actualCenter ||
-        Math.abs(actualCenter.latitude - center.latitude) > 1e-5 ||
-        Math.abs(actualCenter.longitude - center.longitude) > 1e-5)
-        return { ok: false, reason: "pdf-page-boundary" };
-    return { ok: true, centerPdf: pdfCenter, zoom, left, top, centerExtrapolated: actualCenter.extrapolated === true,
+    return { ok: true, centerPdf: pdfCenter, zoom, left, top, adjusted: located.adjusted,
+        centerExtrapolated: actualCenter?.extrapolated === true,
         metersPerPixel: meters / zoom,
         coverageCalibrated: viewportCoverageIsCalibrated(transform, left, top, width, height, zoom),
         scaleLimited: Math.abs(zoom - desiredZoom) > 1e-9 };
