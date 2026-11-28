@@ -4,6 +4,51 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-092 — Startup JPEG preview of the PDF chart (2026-11-28)
+
+**Problem.** The startup chart was slow because every 512 px PDF.js tile replays the whole page-3 display list (about 161,000 operations, 5,840 images), after a first full probe render that seeds the operator analysis. The chart stayed blank until the first visible tiles finished.
+
+**Mechanism.** A disposable JPEG of page 3 at scale 1 (2863×1871, quality 0.85, about 2.4 MB) is shown immediately as an `<img id="mapStartupPreview">`, the first child of `#pdfCanvas`. It sits beneath the tile canvases, so finished tiles cover it. It fills the full logical map rectangle (`width/height: 100%` of `#mapContainer`), so it scales with zoom and never uses tile origins. It also backs areas that have not been rendered yet after a zoom or pan. It has `pointer-events: none` and is not draggable, so pan, waypoint drag and the context menu are unchanged. Map printing renders its own canvas and clones only `#waypointOverlay`, so the preview never prints. In IGN satellite mode it is hidden with `#mapContainer`.
+
+`js/map-startup-preview.mjs` owns loading, showing and storing. `loadMap()` requests the preview for the startup background in parallel with the PDF. If the PDF page is not loaded yet, it sizes `#mapContainer` from the image (zoom 1 at startup). `updatePdfTiles()` passes the live `detailedPdfFilterSignature()` to the preview. The image is hidden whenever that signature differs from the one it was rendered with (for example, any FILTRE PDF change). It reappears when the filters match again. Before the PDF analysis exists, the stored preview for the startup background is trusted.
+
+When the preview is missing or its signature no longer matches, `maintainStartupPreview()` runs after the first detailed render, once the tile renderer is idle. It renders the full page once at scale 1 with the current operations filter, then saves the result with `canvas.toBlob("image/jpeg")`. It saves only if the filters and background have not changed meanwhile. The saved image becomes the backdrop at once.
+
+**Storage/API.** `GET|PUT /api/map-preview?background=<pdf|pdf-profile:<file>.json>`:
+- The background is the startup PDF background: plain PDF, or a saved filter profile chosen in Fond.
+- Files are `runtime/map-preview/<sha256(background)[0:24]>.jpg` plus a `.json` metadata file. The folder is Git-ignored. Filenames are derived server-side, never taken from the client.
+- The metadata records the background, page 3, scale 1, the filter signature, the chart PDF's size and `mtimeMs`, and the image byte count and SHA-256.
+
+GET returns the JPEG with `X-Map-Preview-Filter` and `Cache-Control: no-store`. It returns **204** (a normal cold start, not a console error) in any of these cases:
+- the preview is absent;
+- the chart PDF changed (for example, a new AIRAC chart under the same filename);
+- the page or scale differ;
+- the metadata is unreadable;
+- the image no longer matches its recorded hash.
+
+PUT requires `Content-Type: image/jpeg`, JPEG start and end markers, a body of at most 8 MiB (its own limit; the 1 MiB `MAX_BODY` is unchanged) and a filter signature header matching `[A-Za-z0-9|:]`. It writes the image, then the metadata, each atomically (exclusive temp file, fsync, rename). The existing Host/Origin/fetch-site guards apply.
+
+No calibration, coordinates, navigation, filters or tile-cache behavior changed. `server.js` also accepts an optional `MYNAV_PORT` (default 3000, still bound to 127.0.0.1); the Host guard already uses the socket port. This allows testing a second checkout while the normal app runs on 3000.
+
+**Measurements** (built-in browser pane, hidden, so `requestAnimationFrame` was replaced with a 4 ms timer in the test page only, because PDF.js display renders wait on rAF):
+
+| Start | Chart visible | First tile | Detail complete |
+| --- | ---: | ---: | ---: |
+| Cold (no JPEG) | 8.9 s | 8.9 s | 13.4 s |
+| Warm (with JPEG) | **0.6 s** | 8.8 s | 14.3 s |
+
+In the cold run, the JPEG was generated in the background at about 36 s. A pixel comparison of the first 513×513 tile against the preview at zoom 1 gives a mean absolute RGB difference of 7.97 (JPEG compression); with a 2 px shift it is 26.4, so the two are aligned. Visual checks covered startup with the preview, zoom to 125% with pan (scaled preview fills the area during rendering), a text-filter change hiding it and restoring it, and IGN satellite hiding it.
+
+Tests: `test/map-startup-preview.test.js` (8 tests) covers:
+- the silent 204, the round trip and metadata, and atomic writes with no temporary files left;
+- per-background isolation;
+- invalidation when the PDF size or mtime changes;
+- hash, page and scale mismatches and broken metadata;
+- content-type, JPEG, size, identifier and origin guards, with nothing stored on rejection;
+- the client hide/show logic, network tolerance, and store/replace with object-URL release.
+
+The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
+
 ## CODEX-091 — Quit dialog with unsaved-route warning (2026-11-28)
 
 This supersedes the CODEX-090 `confirm()` step. **Quitter** now opens the native `<dialog id="quitDialog">`. It is styled with the CODEX-010 tokens and sits before `#navLogPreview` in `index.html`.

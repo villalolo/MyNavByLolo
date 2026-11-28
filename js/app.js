@@ -47,6 +47,7 @@ import { buildCalculationWorksheet, renderCalculationWorksheet } from "./calcula
 import { timerConfiguration, routeTimeMarkers, timerTickGeometry } from "./route-time-markers.mjs";
 import { DEFAULT_SIDEBAR_DOMAIN, selectSidebarDomain } from "./sidebar-domains.mjs";
 import { createTileRenderer } from "./pdf-tile-renderer.mjs";
+import { createMapStartupPreview, mapPreviewBackgroundKey } from "./map-startup-preview.mjs";
 import { zoomCenterPosition, canvasPointToPdf }
     from "./viewport-render.mjs";
 import { APPEND_WAYPOINT, waypointInsertionChoices, insertWaypoint, effectiveRouteOrder }
@@ -811,6 +812,9 @@ let rendering = false;
 const canvasRegion = null; // Bitmap layer spans the logical map.
 let mapLoadPromise = null;
 let tileRenderer = null;
+// Disposable 100% JPEG shown beneath the PDF.js tiles while they render (startup speed only).
+let startupPreview = null;
+const getStartupPreview = () => startupPreview ??= createMapStartupPreview({ host: canvas });
 let pdfInitialization = null;
 let renderVersion = 0;
 
@@ -1333,6 +1337,14 @@ async function loadMap() {
     status.textContent =
         "Chargement PDF...";
 
+    // Show the stored JPEG at once; the detailed vector tiles cover it as they finish.
+    const previewBackground = mapPreviewBackgroundKey(activeBackgroundProfile);
+    getStartupPreview().load(previewBackground).then(size => {
+        if (!size || pdfPage) return;
+        mapContainer.style.width = `${Math.floor(size.width * zoom)}px`;
+        mapContainer.style.height = `${Math.floor(size.height * zoom)}px`;
+    }).catch(error => console.warn("Map preview unavailable", error));
+
 
     const loadingTask =
         pdfjsLib.getDocument({
@@ -1386,6 +1398,7 @@ async function loadMap() {
 
 
     await renderMap();
+    maintainStartupPreview(previewBackground).catch(error => console.warn("Map preview not saved", error));
     // mountPoiView publishes preferences synchronously. Apply its buffered state
     // only after this first render has loaded the calibration transform.
     poiMapReadiness.markReady();
@@ -1452,11 +1465,35 @@ function initializePdfRendering() {
 function updatePdfTiles() {
     if (!pdfPage || !pdfOperatorAnalysis || mapContainer.hidden) return;
     const viewport = pdfPage.getViewport({ scale: zoom });
+    const filterKey = detailedPdfFilterSignature(currentPdfFilters());
+    // The preview stays only while it shows the same filtered content as the tiles.
+    getStartupPreview().setFilterKey(filterKey);
     getTileRenderer().update({ layer: "route", documentId: PDF_URL, page: MAP_PAGE, zoom,
         width: Math.floor(viewport.width), height: Math.floor(viewport.height),
         left: viewer.scrollLeft, top: viewer.scrollTop,
         clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
-        filterKey: detailedPdfFilterSignature(currentPdfFilters()), operationsFilter: getCurrentPdfOperationsFilter(), pdfPage });
+        filterKey, operationsFilter: getCurrentPdfOperationsFilter(), pdfPage });
+}
+
+// After the first detailed render, (re)build the startup JPEG when it is missing or no longer
+// matches the startup background's filters. One full-page PDF.js render at scale 1, done once.
+async function maintainStartupPreview(background) {
+    await getTileRenderer().waitForIdle();
+    const unchanged = key => key === detailedPdfFilterSignature(currentPdfFilters()) &&
+        background === mapPreviewBackgroundKey(activeBackgroundProfile);
+    if (!pdfPage || !pdfOperatorAnalysis) return;
+    const key = detailedPdfFilterSignature(currentPdfFilters());
+    if (getStartupPreview().matches(key) || !unchanged(key)) return;
+    const viewport = pdfPage.getViewport({ scale: 1 });
+    const page = document.createElement("canvas");
+    page.width = Math.floor(viewport.width);
+    page.height = Math.floor(viewport.height);
+    try {
+        await pdfPage.render({ canvasContext: page.getContext("2d"), viewport,
+            operationsFilter: getCurrentPdfOperationsFilter() }).promise;
+        if (!unchanged(key)) return;
+        await getStartupPreview().store({ background, key, canvas: page });
+    } finally { page.width = page.height = 0; }
 }
 
 async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {

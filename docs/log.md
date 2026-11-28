@@ -5,3 +5,6 @@
 2026-11-28 08:47 | nav-advisor | START | Task D brief: quit dialog with Sauver / Quitter sans sauver | nav-coder
 2026-11-28 08:47 | nav-coder | START | Task D: quit dialog, currentRouteDocument refactor, dirty detection, tests, preview check | -
 2026-11-28 08:56 | nav-coder | DONE | Task D: quit dialog (Sauver et quitter / Quitter sans sauver / Annuler), dirty rule on route document; suite 717/700/12 known drift/5 skip; preview-pane checks OK, test route removed | nav-advisor review
+2026-11-28 08:45 | map-startup | START | Startup map speed: show a 100% JPEG of the PDF chart while PDF.js tiles render | -
+2026-11-28 09:05 | map-startup | DECISION | Browser-generated JPEG, cached server-side in runtime/map-preview/ per startup background, invalidated by PDF size/mtime, page/scale and filter signature; hidden when live filter differs | -
+2026-11-28 09:22 | map-startup | DONE | CODEX-092 startup JPEG preview: chart visible 0.6 s vs 8.9 s, tiles unchanged; 8 new tests, suite 719 pass / 12 known drift; preview-pane checks OK (alignment, zoom/pan, filter, satellite, console) | nav-advisor review

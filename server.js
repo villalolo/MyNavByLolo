@@ -62,6 +62,7 @@ const STATIC_FILES = new Map([
     ["/js/notam-publications.mjs", ["js/notam-publications.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-content-filter.mjs", ["js/pdf-content-filter.mjs", "text/javascript; charset=utf-8"]],
     ["/js/pdf-tile-renderer.mjs", ["js/pdf-tile-renderer.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/map-startup-preview.mjs", ["js/map-startup-preview.mjs", "text/javascript; charset=utf-8"]],
     ["/js/viewport-render.mjs", ["js/viewport-render.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-order.mjs", ["js/waypoint-order.mjs", "text/javascript; charset=utf-8"]],
     ["/js/waypoint-altitude.mjs", ["js/waypoint-altitude.mjs", "text/javascript; charset=utf-8"]],
@@ -639,6 +640,111 @@ function saveCalibration(root, data) {
     return { saved: "maps/marseille-2026.calibration.json" };
 }
 
+// Startup map preview: a disposable 100% JPEG of the PDF chart, shown while the vector tiles render.
+// It is keyed by the startup PDF background and invalidated when the chart PDF changes.
+const MAP_PREVIEW_PDF = "maps/marseille-2026.pdf";
+const MAP_PREVIEW_PAGE = 3;
+const MAP_PREVIEW_SCALE = 1;
+const MAX_MAP_PREVIEW_BYTES = 8 * 1024 * 1024;
+const MAP_PREVIEW_FILTER_HEADER = "x-map-preview-filter";
+
+function mapPreviewBackground(value) {
+    if (typeof value !== "string" || !/^(pdf|pdf-profile:[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.json)$/.test(value)) {
+        fail(400, "Fond d'aperçu invalide");
+    }
+    return value;
+}
+
+function mapPreviewFilterKey(value) {
+    if (typeof value !== "string" || !/^[A-Za-z0-9|:]{1,512}$/.test(value)) fail(400, "Signature de filtre invalide");
+    return value;
+}
+
+function isJpeg(buffer) {
+    return buffer.length > 4 && buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF &&
+        buffer[buffer.length - 2] === 0xFF && buffer[buffer.length - 1] === 0xD9;
+}
+
+function ensureMapPreviewDirectory(root) {
+    for (const relative of ["runtime", "runtime/map-preview"]) {
+        const target = checkedPath(root, relative, true);
+        if (!fs.existsSync(target)) fs.mkdirSync(target);
+        if (!fs.lstatSync(target).isDirectory()) fail(403, "Répertoire d'aperçu invalide");
+    }
+}
+
+function mapPreviewPaths(root, background, allowMissing = false) {
+    ensureMapPreviewDirectory(root);
+    const stem = createHash("sha256").update(background).digest("hex").slice(0, 24);
+    return { image: checkedPath(root, `runtime/map-preview/${stem}.jpg`, allowMissing),
+        meta: checkedPath(root, `runtime/map-preview/${stem}.json`, allowMissing) };
+}
+
+function mapPdfStamp(root) {
+    const stat = fs.statSync(checkedPath(root, MAP_PREVIEW_PDF));
+    return { size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+}
+
+function writeFileAtomically(target, data) {
+    const temporary = path.join(path.dirname(target), `.preview-${randomUUID()}.tmp`);
+    let fd;
+    try {
+        fd = fs.openSync(temporary, "wx", 0o600);
+        fs.writeFileSync(fd, data);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(temporary, target);
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+}
+
+function readMapPreview(root, background) {
+    const paths = mapPreviewPaths(root, background, true);
+    // Absent or stale previews are a normal cold start: null (HTTP 204), not an error.
+    if (!fs.existsSync(paths.meta) || !fs.existsSync(paths.image)) return null;
+    let meta;
+    try { meta = JSON.parse(fs.readFileSync(paths.meta, "utf8")); }
+    catch { return null; }
+    const pdf = mapPdfStamp(root);
+    const image = fs.readFileSync(paths.image);
+    // Stale when the chart PDF changed, or when a concurrent save left an image/meta mismatch.
+    if (meta?.background !== background || meta?.page !== MAP_PREVIEW_PAGE || meta?.scale !== MAP_PREVIEW_SCALE ||
+        meta?.pdf?.size !== pdf.size || meta?.pdf?.mtimeMs !== pdf.mtimeMs ||
+        meta?.bytes !== image.length || meta?.sha256 !== createHash("sha256").update(image).digest("hex") ||
+        !isJpeg(image) || typeof meta?.filterKey !== "string") return null;
+    return { image, filterKey: meta.filterKey };
+}
+
+async function readJpegBody(req) {
+    if (req.headers["content-type"]?.split(";")[0].trim() !== "image/jpeg") fail(415, "Content-Type image/jpeg requis");
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_MAP_PREVIEW_BYTES) fail(413, "Aperçu trop volumineux (maximum 8 Mio)");
+        chunks.push(chunk);
+    }
+    const buffer = Buffer.concat(chunks);
+    if (!isJpeg(buffer)) fail(422, "JPEG invalide");
+    return buffer;
+}
+
+function saveMapPreview(root, background, filterKey, image) {
+    const paths = mapPreviewPaths(root, background, true);
+    for (const target of [paths.image, paths.meta]) {
+        if (fs.existsSync(target) && !fs.statSync(target).isFile()) fail(403, "Fichier d'aperçu requis");
+    }
+    writeFileAtomically(paths.image, image);
+    // Metadata last: it identifies the exact image bytes, so readers never pair it with another image.
+    writeFileAtomically(paths.meta, `${JSON.stringify({ background, page: MAP_PREVIEW_PAGE, scale: MAP_PREVIEW_SCALE, filterKey, pdf: mapPdfStamp(root),
+        bytes: image.length, sha256: createHash("sha256").update(image).digest("hex"),
+        createdAt: new Date().toISOString() }, null, 2)}\n`);
+    return { saved: true, bytes: image.length };
+}
+
 function json(res, status, data) {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(data));
@@ -917,6 +1023,21 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
                 if (req.method === "PUT") return json(res, 200, saveCalibration(root, await readBody(req)));
                 fail(405, "Méthode non autorisée");
             }
+            if (pathname === "/api/map-preview") {
+                const background = mapPreviewBackground(new URL(req.url, "http://localhost").searchParams.get("background"));
+                if (req.method === "GET") {
+                    const preview = readMapPreview(root, background);
+                    if (!preview) { res.writeHead(204, { "Cache-Control": "no-store" }); return res.end(); }
+                    res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": preview.image.length,
+                        "Cache-Control": "no-store", "X-Map-Preview-Filter": preview.filterKey });
+                    return res.end(preview.image);
+                }
+                if (req.method === "PUT") {
+                    const filterKey = mapPreviewFilterKey(req.headers[MAP_PREVIEW_FILTER_HEADER]);
+                    return json(res, 200, saveMapPreview(root, background, filterKey, await readJpegBody(req)));
+                }
+                fail(405, "Méthode non autorisée");
+            }
             if (pathname === "/api/maps") {
                 if (req.method !== "GET") fail(405, "Méthode non autorisée");
                 return json(res, 200, { maps: listRouteMaps(root) });
@@ -969,10 +1090,11 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
 if (require.main === module) {
     const server = createServer({ onShutdown: () => process.exit(0) });
     server.on("error", error => {
-        console.error(error.code === "EADDRINUSE" ? "Le port 3000 est déjà utilisé. Arrêtez l'ancien serveur." : error.message);
+        console.error(error.code === "EADDRINUSE" ? `Le port ${Number(process.env.MYNAV_PORT) || 3000} est déjà utilisé. Arrêtez l'ancien serveur.` : error.message);
         process.exitCode = 1;
     });
-    server.listen(3000, "127.0.0.1", () => console.log("LoloNavLog : http://localhost:3000 — Ctrl+C pour arrêter"));
+    const port = Number(process.env.MYNAV_PORT) || 3000;
+    server.listen(port, "127.0.0.1", () => console.log(`LoloNavLog : http://localhost:${port} — Ctrl+C pour arrêter`));
 }
 
 module.exports = { createServer, validateRoute, validateAircraft, validatePdfFilterProfile };
