@@ -154,3 +154,12 @@ test("app.js wiring: availability, live direction and direction-parameterised bu
     });
     assert.equal(checked, 3);
 });
+
+test("Route inverse on and box off: one copy of each document, built in the live (return) direction", async () => {
+    const { built, generate, trip } = composer(["navlog", "map", "satelliteMap", "profile:carte-sans-aero.json"]);
+    trip.liveReverse = true;
+    const result = await generate();
+    assert.deepEqual(keysOf(result), ["navlog", "map", "satelliteMap", "profile:carte-sans-aero.json"]);
+    assert.deepEqual(built.sort(), ["map", "navlog", "profile:carte-sans-aero.json", "satelliteMap"],
+        "no direction on the items: the builders follow « Route inverse »");
+});

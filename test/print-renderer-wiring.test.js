@@ -221,3 +221,33 @@ test('CODEX-106 a return map draws the reversed route, its timing marks and Cm, 
     assert.deepEqual(seen.renderedReverse, [false, false], 'the asynchronous render runs in the live direction');
     assert.equal(context.reverseRoute.checked, false);
 });
+
+test('CODEX-106 Route inverse on and box off: one return map, titled ROUTE RETOUR, with the live return marks and Cm', async () => {
+    const normal = [{ id:'a', name:'A', x:10, y:10 }, { id:'b', name:'B', x:60, y:40 }];
+    const returnMarkers = [{ x:50, y:34, elapsedMinutes:1 }];
+    const seen = { timing:[], cm:[], titles:[] };
+    const { context, functions } = buildAppMapBuilder({ context:{
+        reverseRoute:{ checked:true },
+        getEffectiveWaypoints:() => context.reverseRoute.checked ? [...normal].reverse() : normal,
+        timerMarkers: returnMarkers,
+        withPrintDirection(reverse, build) {
+            assert.equal(reverse, true, 'no direction on the item: the live (return) direction is used');
+            return build();
+        },
+        appendPrintTimingMarks:(_overlay, { markers, waypoints }) => seen.timing.push({ markers, names:waypoints.map(w => w.name) }),
+        appendMagneticCourseAnnotations:(_overlay, { waypoints }) => seen.cm.push(waypoints.map(w => w.name)),
+        buildMapPrintDocument:(_canvas, _plan, title, _doc, { background }) => { seen.titles.push(title);
+            return { dataset:{ mapBackground:background }, source:background }; }
+    } });
+    const selection = new composer.PrintCompositionState();
+    selection.selection.clear();
+    for (const key of ['map', composer.printAnnotationKey('map', 'timing'), composer.printAnnotationKey('map', 'cm')])
+        selection.select(key, true);
+    const result = await selection.generate({ map:functions.buildComposedMap }, () => 'live-return',
+        { getReturnTrip:() => ({ available:true, liveReverse:true }) });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.documents.map(document => document.key), ['map']);
+    assert.deepEqual(seen.titles, ['NAVIGATION — Test route — ROUTE RETOUR']);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.timing)), [{ markers:returnMarkers, names:['B','A'] }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.cm)), [['B','A']]);
+});

@@ -78,7 +78,9 @@ The fuel plan and the « Navigation : ALLER SIMPLE / ALLER-RETOUR » header do n
   - restore after a throwing build.
 - `test/print-renderer-wiring.test.js` (1 test): a return Carte SIA gets the return timing marks and Cm and the ROUTE RETOUR title, and its PDF render runs in the live direction.
 
-Full suite: 806 tests, 801 pass, 0 fail, 5 skipped.
+**Direction rule (confirmed by the user).** « Aller » is always the route as drawn, printed first, then the return. To print the return only, tick « Route inverse » in ROUTE and leave the box unticked: the print then shows a single return NavLog and maps, with ROUTE RETOUR, as before. Three tests cover this case: the composer builds one copy per document in the live direction; the real NavLog builder prints the return sheet only; Carte SIA prints one ROUTE RETOUR map with the return marks and Cm.
+
+Full suite: 809 tests, 804 pass, 0 fail, 5 skipped.
 
 **Preview pane** (port 3001):
 - No route: the box is disabled with the hint.

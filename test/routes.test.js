@@ -1920,3 +1920,23 @@ test('CODEX-106 the live direction is restored when the print build throws', () 
     assert.deepEqual(ui.live(), live);
     assert.equal(vm.runInContext('printDirectionDepth', ui.context), 0);
 });
+
+test('CODEX-106 Route inverse on and box off: the real NavLog builder prints the return only, with ROUTE RETOUR', async () => {
+    const reference = returnTripClient('a', true);
+    reference.context.prepareNavigationSheet();
+    const expected = reference.sheet();
+    const ui = returnTripClient('a', true);
+    const source = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
+    const start = source.indexOf('async navlog(item = {})');
+    const builders = vm.runInContext(`({ ${source.slice(start, source.indexOf('weather() {', start))} })`,
+        Object.assign(ui.context, { ensureSiaLoaded: async () => {}, weatherPending: null }));
+    ui.element('navigationPrintSheet').cloneNode = function () { return this; };
+    const live = ui.live();
+    // Box off: the composer passes the item without a direction (orderedPrintDocuments, print-return-trip.test.js).
+    const node = await builders.navlog({ key: 'navlog' });
+    assert.equal(node, ui.element('navigationPrintSheet'), 'the builder returns the shared sheet clone');
+    assert.deepEqual(ui.sheet(), expected);
+    assert.equal(ui.sheet().banner, false, 'ROUTE RETOUR banner shown');
+    assert.deepEqual(ui.sheet().rows.filter(row => row[2] === 'F').map(row => row[1]), ['C', 'B', 'A']);
+    assert.deepEqual(ui.live(), live);
+});
