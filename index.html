@@ -418,6 +418,8 @@
       <section id="printComposerView" aria-label="Composer l’impression" hidden>
         <h1>IMPRIMER</h1>
         <fieldset id="printDocumentSelection"><legend>Éléments à inclure</legend>
+          <label class="printReturnTrip"><input type="checkbox" data-print-item="returnTrip"> Imprimer l'aller et le retour</label>
+          <p id="printReturnTripHint" class="printReturnTripHint" hidden>Au moins deux waypoints sont nécessaires pour imprimer le retour.</p>
           <label><input type="checkbox" data-print-item="navlog" checked> Fiche de navigation / NavLog</label>
           <label><input type="checkbox" data-print-item="weather"> Météo METAR / TAF</label>
           <label><input type="checkbox" data-print-item="notam"> NOTAM</label>

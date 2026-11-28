@@ -6,7 +6,7 @@ import { visibleMapPrintPlan, fitSatelliteView, fitPdfRoutePrintPlan, requireCom
     satellitePrintOverlayCopy, renderVisibleMap, createMapPrintPlan,
     buildMapPrintDocument } from "./map-print.mjs";
 import { installPrintComposer, buildAircraftPrintSummary, buildNotamPrintDocument, selectCalculationPrintSections,
-    resolvePrintMapConfiguration, renderPrintMapSection, printAnnotationKey } from "./print-composer.mjs";
+    resolvePrintMapConfiguration, renderPrintMapSection, printAnnotationKey, RETURN_TRIP_MIN_WAYPOINTS } from "./print-composer.mjs";
 import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle } from "./document-title.mjs";
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { resolvePdfMapContext, resolveSatelliteMapContext } from "./map-context-geo.mjs";
@@ -2404,7 +2404,10 @@ function renderWindIndicator(indicator, arrow, rotation, text, display) {
 
 function calculateNavigation() {
 
-    if (typeof markNotamRouteChanged === "function") markNotamRouteChanged();
+    // CODEX-106: while a print builder computes the other direction (withPrintDirection), only the
+    // navigation values are recalculated; nothing outside the print document is told about it.
+    const liveRecalculation = typeof printDirectionDepth === "undefined" || !printDirectionDepth;
+    if (liveRecalculation && typeof markNotamRouteChanged === "function") markNotamRouteChanged();
     updateWindIndicator();
 
     const routeWaypoints = effectiveRouteOrder(waypoints, reverseRoute.checked);
@@ -2614,8 +2617,8 @@ function calculateNavigation() {
     passengerDisplay.textContent = availableWeightKg === null ? "" :
         `Poids disponible passagers : ${formatAvailablePassengerWeightKg(availableWeightKg)}`;
     passengerDisplay.className = availableWeightKg !== null && availableWeightKg < 0 ? "danger" : "";
-    if (typeof aromeController !== "undefined") aromeController?.routeChanged();
-    if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "meteo" && siaModel &&
+    if (liveRecalculation && typeof aromeController !== "undefined") aromeController?.routeChanged();
+    if (liveRecalculation && typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "meteo" && siaModel &&
         (typeof weatherSubmode === "undefined" || weatherSubmode === "tafMetar")) {
         const weatherLocations = routeWeatherLocations();
         const weatherKey = weatherLocations.map(a => a.identifier).sort().join(",");
@@ -2639,9 +2642,9 @@ function calculateNavigation() {
                 taxiFuelReserveL: optionalNumber(document.getElementById("taxiFuelReserveL")),
                 includeReturnFuel: includeReturn, plan: fuelPlan }
         }, formatFlightTime);
-        if (selectedSidebarDomain === "calculs") renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
+        if (liveRecalculation && selectedSidebarDomain === "calculs") renderCalculationWorksheet(document.getElementById("calculationWorksheet"), currentCalculationModel);
     }
-    if (typeof printComposer !== "undefined" && printComposer) printComposer.invalidate();
+    if (liveRecalculation && typeof printComposer !== "undefined" && printComposer) printComposer.invalidate();
 }
 
 
@@ -3367,13 +3370,40 @@ let returnWaypoints = [];
 function getEffectiveWaypoints() {
     return reverseRoute.checked ? returnWaypoints : waypoints;
 }
+// The start-timer rule of « Route inverse » (CODEX-015-FIX1): a timer starting at the departure of
+// the order being left starts at the departure of the new one; any other start keeps its UUID.
+function timerStartForDirection(timerStartWaypointId, fromReverse, toReverse) {
+    const previousRoute = effectiveRouteOrder(waypoints, fromReverse);
+    return previousRoute.length && timerStartWaypointId === previousRoute[0].id
+        ? effectiveRouteOrder(waypoints, toReverse)[0].id : timerStartWaypointId;
+}
+// CODEX-106: run build() with the navigation computed in the given direction, exactly as
+// « Route inverse » would compute it, then restore the live direction before returning. build() must be
+// synchronous: the switch never spans an await, so the page is never painted in the other direction.
+// The checkbox and the timer are restored even if build() throws; no change event is fired, nothing is
+// persisted and the route is not marked as modified.
+var printDirectionDepth = 0;
+function withPrintDirection(reverse, build) {
+    if (Boolean(reverse) === reverseRoute.checked) return build();
+    const live = { reverse: reverseRoute.checked, timer: { ...routeTimer } };
+    printDirectionDepth++;
+    try {
+        routeTimer = { ...routeTimer,
+            timerStartWaypointId: timerStartForDirection(routeTimer.timerStartWaypointId, live.reverse, Boolean(reverse)) };
+        reverseRoute.checked = Boolean(reverse);
+        calculateNavigation();
+        return build();
+    } finally {
+        reverseRoute.checked = live.reverse;
+        routeTimer = live.timer;
+        calculateNavigation();
+        printDirectionDepth--;
+    }
+}
 reverseRoute.addEventListener("change", () => {
     // The checkbox already contains the new direction when change fires.
-    const previousRoute = effectiveRouteOrder(waypoints, !reverseRoute.checked);
-    if (previousRoute.length && routeTimer.timerStartWaypointId === previousRoute[0].id) {
-        const nextRoute = effectiveRouteOrder(waypoints, reverseRoute.checked);
-        routeTimer.timerStartWaypointId = nextRoute[0].id;
-    }
+    routeTimer.timerStartWaypointId = timerStartForDirection(routeTimer.timerStartWaypointId,
+        !reverseRoute.checked, reverseRoute.checked);
     calculateNavigation();
     updateWaypointList();
 });
@@ -4178,32 +4208,37 @@ async function buildComposedSatelliteMap(item, selection = new Set()) {
         satelliteMap = createGeographicMap({ element: host, center: fitted.center, zoom: fitted.zoom });
         requireCompleteTileCoverage(await satelliteMap.waitForVisibleTiles());
         const backgroundCanvas = captureSatelliteMapBackground(host, plan);
-        const routeOverlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        populateSatelliteRouteOverlay(satelliteMap, routeOverlay, width, height);
-        const annotationOwner = item.key;
-        const geographicProject = waypoint => satelliteMap.geoToScreen(waypoint.latitude, waypoint.longitude);
-        if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(routeOverlay, {
-            markers: timerMarkers, waypoints: route, project: geographicProject, scale: plan.scale,
-            projectMarker: marker => {
-                // Timer marks are calculated in canonical PDF map coordinates. Convert
-                // that exact point through the active calibration to preserve alignment
-                // with the route over both the affine PDF and geographic renderers.
-                const geographic = pdfToGeographic(geographicTransform, marker.x, marker.y);
-                if (!geographic) return null;
-                return satelliteMap.geoToScreen(geographic.latitude, geographic.longitude);
-            }
+        // The framing above is the same in both directions; the route-dependent overlay is drawn in
+        // the direction of this document (CODEX-106).
+        const { overlayCopy, title } = withPrintDirection(item.reverse ?? reverseRoute.checked, () => {
+            const route = calibratedRoutePoints();
+            const routeOverlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            populateSatelliteRouteOverlay(satelliteMap, routeOverlay, width, height);
+            const annotationOwner = item.baseKey ?? item.key;
+            const geographicProject = waypoint => satelliteMap.geoToScreen(waypoint.latitude, waypoint.longitude);
+            if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(routeOverlay, {
+                markers: timerMarkers, waypoints: route, project: geographicProject, scale: plan.scale,
+                projectMarker: marker => {
+                    // Timer marks are calculated in canonical PDF map coordinates. Convert
+                    // that exact point through the active calibration to preserve alignment
+                    // with the route over both the affine PDF and geographic renderers.
+                    const geographic = pdfToGeographic(geographicTransform, marker.x, marker.y);
+                    if (!geographic) return null;
+                    return satelliteMap.geoToScreen(geographic.latitude, geographic.longitude);
+                }
+            });
+            const pois = visiblePoiMarkers({ pois: poisForCurrentRoute(),
+                project: (latitude, longitude) => satelliteMap.geoToScreen(latitude, longitude),
+                width, height, visible: poiDisplayFilters.globallyVisible,
+                categoryVisibility: poiDisplayFilters.categoryVisibility });
+            if (selection.has(printAnnotationKey(annotationOwner, "pois"))) appendPoiPrintMarkers(routeOverlay, pois);
+            if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(routeOverlay,
+                { waypoints: route, project: geographicProject, scale: plan.scale });
+            return { overlayCopy: satellitePrintOverlayCopy(routeOverlay, plan),
+                title: `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
+                    (reverseRoute.checked ? " — ROUTE RETOUR" : "") + " — Satellite IGN" };
         });
-        const pois = visiblePoiMarkers({ pois: poisForCurrentRoute(),
-            project: (latitude, longitude) => satelliteMap.geoToScreen(latitude, longitude),
-            width, height, visible: poiDisplayFilters.globallyVisible,
-            categoryVisibility: poiDisplayFilters.categoryVisibility });
-        if (selection.has(printAnnotationKey(annotationOwner, "pois"))) appendPoiPrintMarkers(routeOverlay, pois);
-        if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(routeOverlay,
-            { waypoints: route, project: geographicProject, scale: plan.scale });
-        const overlayCopy = satellitePrintOverlayCopy(routeOverlay, plan);
         const canvas = await renderSatelliteMapSnapshot({ backgroundCanvas, plan, overlayCopy });
-        const title = `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
-            (reverseRoute.checked ? " — ROUTE RETOUR" : "") + " — Satellite IGN";
         const node = buildMapPrintDocument(canvas, plan, title, document, { background: "ign-satellite" });
         canvas.width = canvas.height = 0;
         return node;
@@ -4229,6 +4264,7 @@ async function buildComposedPdfMap(item, selection, configuration) {
     // The on-screen viewport is reused only when the PDF map was visible on entering Imprimer;
     // otherwise (satellite or any other domain) the route is fitted, so printing never needs the screen map.
     const liveViewport = printMapContext?.kind === "pdf";
+    // The route-fitted framing uses the route bounding box, the same in both directions (CODEX-106).
     const plan = liveViewport
         ? { ...printMapContext.plan, transform: [...printMapContext.plan.transform] }
         : fitPdfRoutePrintPlan(getEffectiveWaypoints(), pageAtScaleOne.width, pageAtScaleOne.height,
@@ -4253,31 +4289,35 @@ async function buildComposedPdfMap(item, selection, configuration) {
             if (Object.hasOwn(printState[kind], key)) printState[kind][key] = enabled;
     const operationsFilter = createDetailedPdfOperationsFilter(pdfOperatorAnalysis, printState);
     const viewport = pdfPage.getViewport({ scale: plan.zoom });
-    let overlaySource = overlay;
-    if (!liveViewport) {
-        overlaySource = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        appendPdfNavigationGeometry(overlaySource, getEffectiveWaypoints().map(waypoint => ({ ...waypoint,
-            formattedAltitude: formatWaypointAltitude(waypoint.altitude, waypoint.altitudeReference) })), plan.zoom);
-    }
-    const overlayCopy = printOverlayCopy(overlaySource, plan);
-    for (const timingNode of overlayCopy.querySelectorAll(".routeTimerTick, .routeTimerLabel")) timingNode.remove();
-    const annotationOwner = item.key;
-    const effectiveWaypoints = getEffectiveWaypoints();
-    const pdfProject = waypoint => ({ x: waypoint.x * plan.zoom, y: waypoint.y * plan.zoom });
-    if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(overlayCopy, {
-        markers: timerMarkers, waypoints: effectiveWaypoints, project: pdfProject,
-        projectMarker: marker => ({ x: marker.x * plan.zoom, y: marker.y * plan.zoom }),
-        pdfZoom: plan.zoom, scale: plan.scale
+    // Route overlay, timing marks, Cm and title in the direction of this document (CODEX-106). The live
+    // overlay is redrawn in that direction for the synchronous copy, then restored.
+    const { overlayCopy, title } = withPrintDirection(item.reverse ?? reverseRoute.checked, () => {
+        let overlaySource = overlay;
+        if (!liveViewport) {
+            overlaySource = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            appendPdfNavigationGeometry(overlaySource, getEffectiveWaypoints().map(waypoint => ({ ...waypoint,
+                formattedAltitude: formatWaypointAltitude(waypoint.altitude, waypoint.altitudeReference) })), plan.zoom);
+        }
+        const overlayCopy = printOverlayCopy(overlaySource, plan);
+        for (const timingNode of overlayCopy.querySelectorAll(".routeTimerTick, .routeTimerLabel")) timingNode.remove();
+        const annotationOwner = item.baseKey ?? item.key;
+        const effectiveWaypoints = getEffectiveWaypoints();
+        const pdfProject = waypoint => ({ x: waypoint.x * plan.zoom, y: waypoint.y * plan.zoom });
+        if (selection.has(printAnnotationKey(annotationOwner, "timing"))) appendPrintTimingMarks(overlayCopy, {
+            markers: timerMarkers, waypoints: effectiveWaypoints, project: pdfProject,
+            projectMarker: marker => ({ x: marker.x * plan.zoom, y: marker.y * plan.zoom }),
+            pdfZoom: plan.zoom, scale: plan.scale
+        });
+        if (selection.has(printAnnotationKey(annotationOwner, "pois")))
+            appendPoiPrintMarkers(overlayCopy, poiMarkersForPrint("pdf", plan));
+        if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(overlayCopy,
+            { waypoints: effectiveWaypoints, project: pdfProject, scale: plan.scale });
+        return { overlayCopy, title: `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
+            (reverseRoute.checked ? " — ROUTE RETOUR" : "") +
+            (configuration.profile ? ` — Filtre « ${configuration.profile.name} »` : "") };
     });
-    if (selection.has(printAnnotationKey(annotationOwner, "pois")))
-        appendPoiPrintMarkers(overlayCopy, poiMarkersForPrint("pdf", plan));
-    if (selection.has(printAnnotationKey(annotationOwner, "cm"))) appendMagneticCourseAnnotations(overlayCopy,
-        { waypoints: effectiveWaypoints, project: pdfProject, scale: plan.scale });
     const canvas = await renderVisibleMap({ page: pdfPage, plan, operationsFilter,
         overlayCopy, mapWidth: Math.floor(viewport.width), mapHeight: Math.floor(viewport.height) });
-    const title = `NAVIGATION — ${routeName.value.trim() || "Route sans nom"}` +
-        (reverseRoute.checked ? " — ROUTE RETOUR" : "") +
-        (configuration.profile ? ` — Filtre « ${configuration.profile.name} »` : "");
     const node = buildMapPrintDocument(canvas, plan, title, document, { background: "aviation-pdf" });
     if (configuration.profile) node.dataset.pdfFilterProfile = configuration.profile.filename;
     canvas.width = canvas.height = 0;
@@ -4285,13 +4325,20 @@ async function buildComposedPdfMap(item, selection, configuration) {
 }
 
 printComposer = installPrintComposer({ getKey: printContextKey, getMapKey: printMapKey, getPrintTitle: navigationDocumentTitle,
+    getReturnTrip: () => ({ available: waypoints.length >= RETURN_TRIP_MIN_WAYPOINTS, liveReverse: reverseRoute.checked }),
     listProfiles: () => pdfFilterProfileRequest("/api/pdf-filter-profiles"), builders: {
-        async navlog() {
+        async navlog(item = {}) {
             if (!waypoints.length) throw new Error("Aucun waypoint. Préparez une route ou retirez le NavLog.");
             await ensureSiaLoaded();
             if (weatherPending) await weatherPending;
-            prepareNavigationSheet();
-            return document.getElementById("navigationPrintSheet").cloneNode(true);
+            const reverse = item.reverse ?? reverseRoute.checked;
+            const node = withPrintDirection(reverse, () => {
+                prepareNavigationSheet();
+                return document.getElementById("navigationPrintSheet").cloneNode(true);
+            });
+            // The shared sheet DOM goes back to the live direction (in-app NavLog preview, native print).
+            if (reverse !== reverseRoute.checked) prepareNavigationSheet();
+            return node;
         },
         weather() {
             const node = document.createElement("section"); node.className = "printWeather";
