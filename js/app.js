@@ -16,7 +16,7 @@ import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mj
 import { installAromeView } from "./arome-view.mjs";
 import { createGeographicMap } from "./geographic-map.mjs";
 import { updateRouteMapBackground } from "./route-map-background.mjs";
-import { readPdfGeographicViewport, geographicZoomForPdfViewport, fitPdfViewportToGeographicView }
+import { readPdfGeographicViewport, geographicZoomForPdfViewport, fitPdfViewportToGeographicView, fitSatelliteRouteView }
     from "./route-map-viewport.mjs";
 import { mountPoiView } from "./poi-view.mjs";
 import { createPoiOverlay, visiblePoiMarkers } from "./poi-overlay.mjs";
@@ -1826,7 +1826,7 @@ function routeViewportScroll(fit, scale, width, height, mapWidth, mapHeight) {
 async function centerRouteViewport({ waitForMap = false } = {}) {
     if (waitForMap && mapLoadPromise) await mapLoadPromise;
     if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
-        routeSatelliteMap.setView(routeGeographicCenter(), routeSatelliteMap.getView().zoom);
+        centerSatelliteRouteViewport();
         return;
     }
     await waitForRenderIdle();
@@ -1849,6 +1849,17 @@ async function centerRouteViewport({ waitForMap = false } = {}) {
     viewer.scrollLeft = scroll.left;
     viewer.scrollTop = scroll.top;
     scheduleVisibleRegionRender();
+    if (fit.limited) status.textContent = "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges.";
+}
+
+// CODEX-100: satellite framing uses the route bounding box with the same 10 % margins as the PDF fit.
+function centerSatelliteRouteViewport() {
+    if (!waypoints.length) return;
+    const current = routeSatelliteMap.getView();
+    const fit = fitSatelliteRouteView(calibratedRoutePoints(), routeSatelliteElement.clientWidth,
+        routeSatelliteElement.clientHeight, { singlePointZoom: current.zoom });
+    if (!fit) return;
+    routeSatelliteMap.setView(fit.center, fit.zoom);
     if (fit.limited) status.textContent = "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges.";
 }
 

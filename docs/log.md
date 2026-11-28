@@ -31,3 +31,7 @@
 2026-11-28 11:56 | AG1 | START | Task L: printed Cm label value only (99°), centred on the leg midpoint | -
 2026-11-28 12:02 | AG2_affichage | DONE | Task K / CODEX-098: extrapolated positions valid everywhere (POI PDF/print markers, IGN route+print, PDF↔IGN transfer, AROME, offline corridor, context menu); 5 tests updated, suite 757 pass / 0 fail; Bezier-Candi preview checks OK | nav-advisor review
 2026-11-28 12:10 | AG1 | DONE | Task L: printed Cm label value only (99°), centred on the leg midpoint; suite 753/748/0 fail/5 skip; Playwright SIA/sans-aero/IGN OK, no console errors | nav-advisor review
+2026-11-28 12:20 | nav-advisor | START | Task M satellite Centrer sur la route sent to AG2_affichage | AG2_affichage
+2026-11-28 12:21 | AG2_affichage | START | Task M: Centrer sur la route on IGN satellite fits the route bounding box (branch fix/satellite-center-route) | -
+2026-11-28 12:25 | AG2_affichage | DECISION | Task M: new fitSatelliteRouteView() in route-map-viewport.mjs instead of calling print fitSatelliteView(): that one throws below zoom 6 and uses a fixed pixel padding, and print stays unchanged; same 10 % margin rule as PDF routeViewportFit; routeGeographicCenter() left for the initial satellite view | nav-advisor
+2026-11-28 12:38 | AG2_affichage | DONE | Task M / CODEX-100: satellite Centrer sur la route frames the route bbox with 10 % margins (button and route load); 9 new tests, suite 766 pass / 0 fail / 5 skip; preview lfng-lfme, tour-de-CTR, Bezier-Candi framed, PDF↔IGN view kept, no console errors | nav-advisor review

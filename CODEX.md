@@ -4,6 +4,43 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-100 — « Centrer sur la route » on the IGN satellite background (2026-11-28)
+
+**Problem.** With Fond = Satellite — IGN, « Centrer sur la route » only called `routeSatelliteMap.setView(routeGeographicCenter(), currentZoom)`:
+- it kept the current zoom, so the route was never fitted (cut off, or a tiny dot);
+- `routeGeographicCenter()` is the mean of the waypoints, which is off-centre on loops and uneven routes (tour-de-CTR, Bezier-Candi).
+
+**Fix.** `fitSatelliteRouteView(points, width, height, { margin, minZoom, maxZoom, singlePointZoom })` in `js/route-map-viewport.mjs` applies the PDF `routeViewportFit()` rule in Web Mercator:
+- the route bounding box plus 10 % of its span on each side;
+- centred on the bounding-box centre;
+- fractional zoom clamped to the IGN range 6–19;
+- longitudes unwrapped around the first point (antimeridian).
+
+`centerSatelliteRouteViewport()` in `js/app.js` feeds it `calibratedRoutePoints()`, which includes extrapolated points (CODEX-098), and the live `#routeSatelliteMap` size, then calls `setView(center, zoom)`.
+- A single point or coincident points keep the current satellite zoom.
+- An empty route does nothing.
+- A route too wide even at zoom 6 uses zoom 6 and shows the PDF « Zoom minimal atteint… » status.
+
+Both the button and the saved-route auto-centring (`centerRouteViewport({ waitForMap: true })`) go through this path when IGN is the visible background.
+
+The print `fitSatelliteView()` is not reused here: it throws below zoom 6, uses a fixed pixel padding, and print stays unchanged.
+
+`routeGeographicCenter()` is unchanged. It still seeds the initial satellite view in `ensureRouteSatelliteMap()` and is no longer used by centring. The PDF branch, calibration, navigation maths, print and the CODEX-087 viewport transfer are unchanged.
+
+**Tests:** `test/satellite-center-route.test.js` (9 tests).
+- lfng-lfme, tour-de-CTR and Bezier-Candi (extrapolated) in three viewport shapes: every waypoint inside the margins, the centre at the bounding-box centre, and the limiting axis filled.
+- The fit centre differs from the mean on tour-de-CTR.
+- Single and coincident points, empty and invalid input, zoom clamping, the over-wide case, and the antimeridian.
+- The real `centerRouteViewport()` source: button and route-load path, empty route, single point keeps the zoom, status at zoom 6.
+
+Full suite: 771 tests, 766 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001, IGN active, 1024×768; `requestAnimationFrame` replaced in the hidden test page).
+- Loading lfng-lfme, tour-de-CTR and Bezier-Candi framed each route with waypoints at 0.083 / 0.917 of the limiting axis (the 10 % margins) and centred on the other axis.
+- After a mouse pan and wheel zoom away, « Centrer sur la route » gave the same framing.
+- IGN → PDF → IGN on Bezier-Candi kept the view: waypoint positions were identical after the round trip, and close in PDF (projection difference).
+- No console errors and no failed requests.
+
 ## CODEX-098 — Extrapolated geographic positions are valid everywhere (2026-11-28)
 
 **User decision:** outside the calibrated area the position must be extrapolated, and there should be no place on the map without valid coordinates. An `extrapolated` result from `pdfToGeographic()` / `geographicToMap()` is therefore **valid everywhere**: it is approximate, not unavailable. A position is still unavailable when there is no transform, when it lies beyond the transform's existing 10° validity, or when its values are non-finite or out of range. The whole chart page is far inside 10°, so every point on the PDF page has coordinates.

@@ -1,5 +1,6 @@
 import { pdfToGeographic } from "./geography.mjs";
 import { geographicToMap } from "./arome.mjs";
+import { webMercatorProject, webMercatorUnproject } from "./satellite-map.mjs";
 
 const METERS_PER_DEGREE = 111195;
 const MERCATOR_METERS_AT_EQUATOR = 156543.03392;
@@ -85,4 +86,29 @@ export function fitPdfViewportToGeographicView({ transform, center, satelliteZoo
         metersPerPixel: meters / zoom,
         coverageCalibrated: viewportCoverageIsCalibrated(transform, left, top, width, height, zoom),
         scaleLimited: Math.abs(zoom - desiredZoom) > 1e-9 };
+}
+
+// CODEX-100: « Centrer sur la route » on the IGN satellite background. Same framing rule as the PDF
+// routeViewportFit(): the route bounding box (Web Mercator) plus 10 % of its span on each side,
+// centred on the bounding-box centre, zoom clamped to the IGN PM_6_19 range. Longitudes are
+// unwrapped around the first point so a route across the antimeridian stays contiguous.
+export function fitSatelliteRouteView(points, width, height,
+    { margin = 0.10, minZoom = 6, maxZoom = 19, singlePointZoom = 13 } = {}) {
+    if (!Array.isArray(points) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+    const valid = points.filter(point => point && Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
+    if (!valid.length) return null;
+    const projected = valid.map(point => webMercatorProject(point.latitude, point.longitude, 0));
+    if (projected.some(point => !point)) return null;
+    const firstX = projected[0].x;
+    const xs = projected.map(({ x }) => { while (x - firstX > 128) x -= 256; while (x - firstX < -128) x += 256; return x; });
+    const ys = projected.map(({ y }) => y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const spanX = (maxX - minX) * (1 + 2 * margin), spanY = (maxY - minY) * (1 + 2 * margin);
+    // A single location (or coincident points) keeps the supplied zoom; a flat axis imposes no constraint.
+    const single = spanX === 0 && spanY === 0;
+    const required = single ? singlePointZoom : Math.log2(Math.min(
+        spanX > 0 ? width / spanX : Infinity, spanY > 0 ? height / spanY : Infinity));
+    const world = single ? valid[0] : webMercatorUnproject((minX + maxX) / 2, (minY + maxY) / 2, 0);
+    return { center: { latitude: world.latitude, longitude: single ? world.longitude : ((world.longitude + 540) % 360) - 180 },
+        zoom: Math.max(minZoom, Math.min(maxZoom, required)), limited: required < minZoom };
 }
