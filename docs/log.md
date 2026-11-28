@@ -13,3 +13,4 @@
 2026-11-28 09:46 | AG1 | DONE | Task E: test drift fixed (notam-cache clock, routes harness currentCalculationModel, sidebar regex); suite 725/720/0 fail/5 skip | nav-advisor review
 2026-11-28 09:46 | AG1 | START | Task F: F1 TAF/METAR trend wording, F2 POI engine-failure field, F3 Fb/Fv per leg in CALCULS | -
 2026-11-28 09:54 | AG1 | DONE | Task F: F1 trends (4717a1b), F2 POI engine-failure-field (ee0d8ca), F3 Fb/Fv CALCULS (8764e18); suite 732/727/0 fail/5 skip; pane + Playwright visual OK, no console errors | nav-advisor review
+2026-11-28 09:55 | AG1 | DONE | Task F fix: CODEX entry renumbered 092 → 094 (092 = AG2 startup preview, 093 reserved for Task G) | nav-advisor

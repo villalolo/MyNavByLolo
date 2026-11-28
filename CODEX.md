@@ -49,7 +49,7 @@ Tests: `test/map-startup-preview.test.js` (8 tests) covers:
 
 The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
 
-## CODEX-092 — Quick wins: weather trend wording, engine-failure POI, Fb/Fv in CALCULS (2026-11-28)
+## CODEX-094 — Quick wins: weather trend wording, engine-failure POI, Fb/Fv in CALCULS (2026-11-28)
 
 **F1 — TAF/METAR trend wording (`js/weather.mjs`).**
 - TAF change-group labels are « Temporairement » (TEMPO) and « Devenant » (BECMG).
