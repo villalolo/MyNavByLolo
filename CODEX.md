@@ -88,6 +88,35 @@ Tests: `test/map-startup-preview.test.js` (8 tests) covers:
 
 The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
 
+## CODEX-099 — Cm print labels: value only, centred on the leg (2026-11-28)
+
+This supersedes the label text (CODEX-088) and the perpendicular offset (CODEX-096) of the printed magnetic-course labels.
+
+- **Text.** The label shows the value only, with the degree sign: `99°`, `245°`, `5°`. There is no « Cm » prefix and no leading zero.
+  - `formatPrintedMagneticCourse()` in `js/map-print.mjs` does the formatting. Rounding is still `Math.round(course) % 360`.
+  - To print `099°`, change that one helper to `padStart(3, "0")`.
+- **Position.** `appendMagneticCourseAnnotations()` places the label exactly on the projected leg midpoint, with `text-anchor`/`dominant-baseline` set to `middle`.
+  - `offsetPrintPx` is removed from `CM_LABEL_BASE`.
+  - The ×3 font (`CM_LABEL_SCALE`) and the white halo are kept; the halo masks the route line under the text.
+  - Print-scale compensation (`/ plan.scale`) is unchanged.
+- **Unchanged.**
+  - It applies to Carte SIA, every saved-profile map and Carte satellite IGN, because all three call the same function with their own projection.
+  - The IMPRIMER checkbox label stays « Cm — Cap magnétique ».
+  - Invalid courses and zero-length legs get no label.
+- **Limit.** On a very short leg, the centred label can cover part of a nearby waypoint label. In the lfng-lfme check, « 25° » partly covers the R8 label.
+
+Tests (`test/map-print.test.js`):
+- the text is exactly `245°`/`99°`, with no « Cm » and no padding;
+- the label sits on the leg midpoint under a PDF-style projection and an offset, non-uniform IGN-style projection;
+- the font and halo are ×3 at several print scales;
+- the formatter's rounding, including 359.6 → `0°`.
+
+Full suite: 753 tests, 748 pass, 0 fail, 5 skipped.
+
+Visual check: Playwright with system Chrome, on the branch server with a scratch copy of the IGN cache. The real lfng-lfme route and POIs were served read-only and writes were blocked.
+- In the IMPRIMER preview of Carte SIA, Carte sans aéro and Carte satellite IGN with Cm on, the four labels (43°, 43°, 34°, 25°) sit centred on their legs, with halos, and are readable.
+- No console errors.
+
 ## CODEX-096 — Print POIs on PDF maps, Cm labels ×3 (2026-11-28)
 
 **POIs on PDF print maps.** In IMPRIMER, « POI » printed markers only on Carte satellite IGN. Carte SIA and every saved-profile map (for example Carte sans aéro) printed none.

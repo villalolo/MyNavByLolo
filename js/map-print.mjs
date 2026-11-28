@@ -154,10 +154,16 @@ export function appendPrintTimingMarks(svg, { markers = [], waypoints = [], proj
     return svg;
 }
 
-// CODEX-096: Cm labels are printed 3× larger than the original 8 pt; the halo and the offset
-// from the leg scale with them so the label stays readable and clear of the route line.
+// CODEX-096: Cm labels are printed 3× larger than the original 8 pt, with a halo scaled the same way.
+// CODEX-099: the label is centred on the leg midpoint (no perpendicular offset); the white halo
+// masks the route line under the text.
 export const CM_LABEL_SCALE = 3;
-export const CM_LABEL_BASE = Object.freeze({ fontSizePrintPx: 8 * 300 / 72, haloPrintPx: 8, offsetPrintPx: 42 });
+export const CM_LABEL_BASE = Object.freeze({ fontSizePrintPx: 8 * 300 / 72, haloPrintPx: 8 });
+
+// CODEX-099: printed magnetic course text, value only. Switch to padStart(3, "0") for "099°".
+export function formatPrintedMagneticCourse(course) {
+    return `${Math.round(course) % 360}°`;
+}
 
 export function appendMagneticCourseAnnotations(svg, { waypoints = [], project, scale = 1, doc = document } = {}) {
     const namespace = "http://www.w3.org/2000/svg";
@@ -165,25 +171,22 @@ export function appendMagneticCourseAnnotations(svg, { waypoints = [], project, 
     // Values are in printed pixels at MAP_PRINT_DPI, divided by the plan scale (print-scale compensation).
     const fontSize = CM_LABEL_SCALE * CM_LABEL_BASE.fontSizePrintPx / scale;
     const haloWidth = CM_LABEL_SCALE * CM_LABEL_BASE.haloPrintPx / scale;
-    const offset = CM_LABEL_SCALE * CM_LABEL_BASE.offsetPrintPx / scale;
     for (let index = 0; index < waypoints.length - 1; index++) {
         const from = waypoints[index], to = waypoints[index + 1], course = from.magneticHeading;
         if (!Number.isFinite(course) || course < 0 || course >= 360) continue;
         const a = project(from), b = project(to);
         if (![a?.x, a?.y, b?.x, b?.y].every(Number.isFinite)) continue;
-        const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
-        if (!length) continue;
-        const nx = -dy / length, ny = dx / length;
+        if (!Math.hypot(b.x - a.x, b.y - a.y)) continue;
         const label = doc.createElementNS(namespace, "text");
         label.setAttribute("data-print-cm-leg", String(index));
-        label.setAttribute("x", (a.x + b.x) / 2 + nx * offset);
-        label.setAttribute("y", (a.y + b.y) / 2 + ny * offset);
+        label.setAttribute("x", (a.x + b.x) / 2);
+        label.setAttribute("y", (a.y + b.y) / 2);
         label.setAttribute("text-anchor", "middle"); label.setAttribute("dominant-baseline", "middle");
         label.setAttribute("font-family", "Arial,sans-serif"); label.setAttribute("font-size", fontSize);
         label.setAttribute("font-weight", "bold"); label.setAttribute("fill", "#111");
         label.setAttribute("stroke", "#fff"); label.setAttribute("stroke-width", haloWidth);
         label.setAttribute("paint-order", "stroke");
-        label.textContent = `Cm ${String(Math.round(course) % 360).padStart(3, "0")}°`;
+        label.textContent = formatPrintedMagneticCourse(course);
         svg.appendChild(label);
     }
     return svg;
