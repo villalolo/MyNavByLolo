@@ -28,6 +28,30 @@ export function distanceToRouteSegmentKm(point, start, end) {
     return Math.abs(crossTrack) * EARTH_RADIUS_KM;
 }
 
+// CODEX-095: corridor eligibility rules shared by the ROUTE/PDF, satellite, print and AROME consumers.
+export const DEFAULT_POI_CORRIDOR_KM = 5;
+export const CORRIDOR_UNAVAILABLE_MESSAGE = "Couloir indisponible : route ou calibration géographique complète introuvable. Tous les POI restent enregistrés.";
+export const CORRIDOR_APPROXIMATE_MESSAGE = "Couloir : distances approximatives hors zone calibrée.";
+
+// positions: one pdfToGeographic() result per effective waypoint. Extrapolated positions are
+// accepted for the corridor filter (approximate distances); a missing/invalid position (no
+// transform, beyond the calibration validity) makes the corridor unavailable.
+export function corridorRoute(positions) {
+    if (!Array.isArray(positions) || !positions.length || !positions.every(validPoint)) return null;
+    return { points: positions.map(({ latitude, longitude }) => ({ latitude, longitude })),
+        extrapolated: positions.some(position => position.extrapolated === true) };
+}
+
+// Returns the eligible POIs plus the panel message and « N POI affichés sur M » count text.
+export function selectCorridorPois(pois, { enabled = false, corridorKm = DEFAULT_POI_CORRIDOR_KM } = {}, route = null) {
+    const all = Array.isArray(pois) ? pois : [];
+    if (!enabled) return { pois: all, message: "", countText: "" };
+    if (!route) return { pois: [], message: CORRIDOR_UNAVAILABLE_MESSAGE, countText: corridorCountText(0, all.length) };
+    const kept = filterPoisNearRoute(all, route.points, { corridorKm });
+    return { pois: kept, message: route.extrapolated ? CORRIDOR_APPROXIMATE_MESSAGE : "", countText: corridorCountText(kept.length, all.length) };
+}
+export const corridorCountText = (shown, total) => `${shown} POI affichés sur ${total}`;
+
 // Only adjacent valid waypoint pairs form legs. An invalid coordinate breaks the route
 // so missing points cannot create an artificial straight leg across a gap.
 export function filterPoisNearRoute(pois, route, { corridorKm = 20 } = {}) {

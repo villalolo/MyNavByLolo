@@ -20,7 +20,7 @@ import { readPdfGeographicViewport, geographicZoomForPdfViewport, fitPdfViewport
     from "./route-map-viewport.mjs";
 import { mountPoiView } from "./poi-view.mjs";
 import { createPoiOverlay, visiblePoiMarkers } from "./poi-overlay.mjs";
-import { filterPoisNearRoute } from "./poi-corridor.mjs";
+import { filterPoisNearRoute, corridorRoute, selectCorridorPois } from "./poi-corridor.mjs";
 import { createPdfPoiProjection } from "./poi-projection.mjs";
 import { createPoiMapReadiness } from "./poi-map-readiness.mjs";
 import { geographicToMap } from "./arome.mjs";
@@ -32,7 +32,8 @@ let pendingRoutePdfViewport = null;
 let poiPanel = null;
 let poiRecords = [];
 let poiDisplayFilters = { globallyVisible: true, categoryVisibility: {} };
-let poiCorridorFilter = { enabled: false, corridorKm: 20 };
+// Same value as DEFAULT_POI_CORRIDOR_KM (poi-corridor.mjs); the POI panel announces the saved width on mount.
+let poiCorridorFilter = { enabled: false, corridorKm: 5 };
 let selectedPoiId = null;
 const poiMapReadiness = createPoiMapReadiness();
 let satelliteBackground = (() => { try { return localStorage.getItem("lolonavlog.map-background.v1") === "ign-satellite"; } catch { return false; } })();
@@ -867,25 +868,19 @@ function calibratedRoutePoints() {
         return geographic && !geographic.extrapolated ? { ...waypoint, ...geographic } : null;
     });
 }
+// CODEX-095: for the corridor filter only, extrapolated positions are accepted (approximate
+// distances, flagged). Marker projection keeps rejecting extrapolated positions.
 function poiRouteCoordinates() {
     const route = getEffectiveWaypoints();
     if (!route.length || !geographicTransform) return null;
-    const points = route.map(waypoint => {
-        const position = pdfToGeographic(geographicTransform, waypoint.x, waypoint.y);
-        return position && !position.extrapolated
-            ? { latitude: position.latitude, longitude: position.longitude } : null;
-    });
-    return points.every(Boolean) ? points : null;
+    return corridorRoute(route.map(waypoint => pdfToGeographic(geographicTransform, waypoint.x, waypoint.y)));
 }
 function poisForCurrentRoute() {
-    if (!poiCorridorFilter.enabled) { poiPanel?.setMapMessage(""); return poiRecords; }
-    const route = poiRouteCoordinates();
-    if (!route) {
-        poiPanel?.setMapMessage("Couloir indisponible : route ou calibration géographique complète introuvable. Tous les POI restent enregistrés.");
-        return [];
-    }
-    poiPanel?.setMapMessage("");
-    return filterPoisNearRoute(poiRecords, route, { corridorKm: poiCorridorFilter.corridorKm });
+    const result = selectCorridorPois(poiRecords, poiCorridorFilter,
+        poiCorridorFilter.enabled ? poiRouteCoordinates() : null);
+    poiPanel?.setMapMessage(result.message);
+    poiPanel?.setCorridorCount?.(result.countText);
+    return result.pois;
 }
 function renderRoutePoiOverlays() {
     if (typeof poiMapReadiness !== "undefined" && !poiMapReadiness.isReady) return;

@@ -37,7 +37,9 @@ test('AROME POI overlay updates are display-only and each PDF projection is cali
     assert.match(arome, /overlayHost\.append\(routeOverlay,poiOverlayRoot,overlay\)/);
     const app = read('js/app.js');
     assert.match(app, /roundTrip\.extrapolated/);
-    assert.match(app, /filterPoisNearRoute\(poiRecords, route/);
+    // CODEX-095: ROUTE and AROME both apply the shared corridor eligibility helper.
+    assert.match(app, /selectCorridorPois\(poiRecords, poiCorridorFilter/);
+    assert.match(arome, /selectCorridorPois\(pois,/);
 });
 
 test('synchronous POI mount callbacks wait for calibration, coalesce startup state, then update live', () => {
