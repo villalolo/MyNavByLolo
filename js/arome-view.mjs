@@ -2,7 +2,7 @@ import { PRESSURE_LEVELS, WIND_BARB_SPACING_PX, samplingRequestIsCurrent, create
 import { pdfToGeographic } from './geography.mjs';
 import { createGeographicMap } from './geographic-map.mjs';
 import { createPoiOverlay } from './poi-overlay.mjs';
-import { filterPoisNearRoute } from './poi-corridor.mjs';
+import { corridorRoute, selectCorridorPois, DEFAULT_POI_CORRIDOR_KM } from './poi-corridor.mjs';
 import { resolvePdfMapContext, resolveSatelliteMapContext } from './map-context-geo.mjs';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -13,7 +13,7 @@ const svgNode = (name, attributes = {}) => {
 };
 export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap, waitForBaseMap,
     getPOIs = () => [], getPoiDisplayFilters = () => ({ globallyVisible: true, categoryVisibility: {} }),
-    getPoiCorridorFilter = () => ({ enabled: false, corridorKm: 20 }), onPOISelect = () => {},
+    getPoiCorridorFilter = () => ({ enabled: false, corridorKm: DEFAULT_POI_CORRIDOR_KM }), onPOISelect = () => {},
     movePOI = async () => { throw new Error('Gestionnaire POI indisponible.'); }, onPoiMoveError = () => {} }) {
     const el = id => document.getElementById(id), viewport = el('aromeMapViewport'), map = el('aromeMap');
     const overlay = el('aromeBarbs'), routeOverlay=el('aromeRoute'), status = el('aromeStatus');
@@ -29,8 +29,10 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
         const filters=getPoiDisplayFilters()||{}, corridor=getPoiCorridorFilter()||{};
         let pois=getPOIs()||[];
         if(corridor.enabled) {
-            const route=getRoute(), valid=route.length>0&&route.every(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.extrapolated!==true);
-            pois=valid?filterPoisNearRoute(pois,route.map(p=>({latitude:p.lat,longitude:p.lon})),{corridorKm:corridor.corridorKm}):[];
+            // CODEX-095: same eligibility as ROUTE; extrapolated route points give approximate distances.
+            const route=corridorRoute(getRoute().map(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)
+                ?{latitude:p.lat,longitude:p.lon,extrapolated:p.extrapolated===true}:null));
+            pois=selectCorridorPois(pois,{enabled:true,corridorKm:corridor.corridorKm},route).pois;
         }
         const project=satelliteMode&&satelliteMap
             ? (lat,lon)=>satelliteMap?.geoToScreen(lat,lon)??null

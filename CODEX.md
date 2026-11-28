@@ -88,6 +88,57 @@ Tests: `test/map-startup-preview.test.js` (8 tests) covers:
 
 The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
 
+## CODEX-095 — POI corridor tolerant of extrapolated route points, 5 km default (2026-11-28)
+
+The reported symptom, « POI proches de la navigation » showing all POIs or none, had two causes. Both were reproduced read-only on the user's real routes and POIs.
+
+- **None:**
+  - The corridor rejected the whole route as soon as one effective waypoint's `pdfToGeographic()` result was `extrapolated`.
+  - The calibration quadrilateral is small (43.5–44°N, 3.5–4.5°E), so Bezier-Candi, Candi-Ales, Candi-Avigon-OL and Narbonne-Marseille always fell back to « Couloir indisponible » and 0 POIs.
+  - With no route loaded, the corridor also returns 0. This is intended, because there is no navigation to be close to.
+  - Routes fully inside the calibration (lfng-lfme, tour-de-CTR, Nimes-Candi, Candi-Mat-Aero) filtered correctly even before the fix. There is no second bug in the eligible→marker path.
+- **All:** every POI is within about 25 km of LFNG, so the former 20 km default kept nearly all of them.
+
+The fix is in `js/poi-corridor.mjs`:
+- `corridorRoute(positions)` builds the corridor polyline from one `pdfToGeographic()` result per effective waypoint. It **accepts extrapolated positions** and sets `extrapolated: true`.
+- It returns `null` only when a position is truly unavailable: no transform, beyond the calibration's 10° validity, or invalid.
+- `selectCorridorPois(pois, filter, route)` returns `{ pois, message, countText }`:
+  - corridor off: every POI, no message;
+  - no route: `[]` and « Couloir indisponible : … »;
+  - extrapolated route: the filtered POIs and « Couloir : distances approximatives hors zone calibrée. ».
+- `countText` is « N POI affichés sur M ». N is the number of corridor-eligible POIs; global, category and per-record visibility still apply when markers are drawn.
+
+How it is wired:
+- `poisForCurrentRoute()` in `js/app.js` uses these helpers. It feeds the ROUTE PDF overlay, the satellite overlay and print POIs, so all three get the same eligible set.
+- The AROME overlay (`js/arome-view.mjs`) uses the same helpers instead of its own copy of the old rejection rule.
+- Only eligibility changed. `createPdfPoiProjection`, the satellite/AROME projections and `calibratedRoutePoints()` still refuse extrapolated marker positions. Calibration and navigation maths are unchanged.
+
+POI panel (`js/poi-view.mjs`, `css/poi.css`):
+- The default corridor width is now **5 km** (`DEFAULT_POI_CORRIDOR_KM`), in the default and `catch` preferences and in app.js's initial `poiCorridorFilter`. A width already saved in localStorage is kept, with no migration.
+- A `data-role="corridor-count"` line under the corridor controls shows « N POI affichés sur M » while the corridor is on. It updates whenever the overlays re-render: route, width or catalogue changes.
+- The corridor status line (`data-role="map-status"`) now uses the warning colour. Its former dark grey `#34495e` was barely legible on the dark panel, which hid « Couloir indisponible » from the user.
+- Messages and count appear once the map is ready, because POI overlays wait for `poiMapReadiness`.
+
+Measured with the real data (14 POIs), corridor on at 20 / 5 km, markers on the PDF map:
+
+| Route | 20 km | 5 km |
+| --- | --- | --- |
+| lfng-lfme | 11 | 5 |
+| tour-de-CTR | 14 | 13 |
+| Nimes-Candi | 11 | 5 |
+| Candi-Mat-Aero | 13 | 5 |
+| Bezier-Candi (approximate) | 14 | 7 |
+| Candi-Ales (approximate) | 11 | 4 |
+| Candi-Avigon-OL (approximate) | 11 | 5 |
+| Narbonne-Marseille (approximate) | 8 | 0 |
+| no route | 0, with « Couloir indisponible » | — |
+
+With the corridor off, all 14 POIs show.
+
+Tests:
+- `test/poi-corridor.test.js` uses the real calibration and saved Bezier-Candi route. It covers: approximate filtering and message, the calibrated route without a message, null/invalid/out-of-validity positions as unavailable, corridor off, the 5 km default and count text, and that marker projection still rejects extrapolated positions.
+- `test/poi-integration.test.js` now asserts that ROUTE and AROME both use `selectCorridorPois`.
+
 ## CODEX-094 — Quick wins: weather trend wording, engine-failure POI, Fb/Fv in CALCULS (2026-11-28)
 
 **F1 — TAF/METAR trend wording (`js/weather.mjs`).**

@@ -35,6 +35,10 @@
 .poiCorridorControls { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; align-items: center; font-size: .82rem; }
 .poiCorridorControls label:first-child { display: flex; align-items: center; gap: .25rem; }
 .poiCorridorControls input[type="number"] { box-sizing: border-box; width: 5.5rem; margin-left: .35rem; }
+/* Corridor status (« Couloir indisponible… », « distances approximatives… ») must stand out on the dark panel. */
+.poiStatus[data-role="map-status"] { color: var(--warning, #f0dc58); font-weight: 600; }
+.poiCorridorCount { grid-column: 1 / -1; color: var(--text-secondary, #a5a5b0); font-variant-numeric: tabular-nums; }
+.poiCorridorCount:empty { display: none; }
 
 .poiOverlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
 .poiMapMarker { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .2rem; max-width: 12rem; padding: .15rem .35rem .15rem .15rem; transform-origin: 0 0; border: 1px solid #4c2d00; border-radius: 1rem; background: #fff4c2; color: #211600; box-shadow: 0 1px 4px #0008; font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap; pointer-events: auto; cursor: pointer; }

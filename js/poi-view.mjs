@@ -1,4 +1,5 @@
 import { POI_CATEGORIES, POI_CATEGORY_IDS, filterPois } from "./poi-model.mjs";
+import { DEFAULT_POI_CORRIDOR_KM } from "./poi-corridor.mjs";
 
 const PREF_KEY = "mynavai.poi-display.v1";
 export function mountPoiView({ root, apiBase = "/api/pois", fetchImpl = globalThis.fetch, storage = globalThis.localStorage,
@@ -12,8 +13,8 @@ export function mountPoiView({ root, apiBase = "/api/pois", fetchImpl = globalTh
             return { globallyVisible: saved.globallyVisible !== false,
                 categoryVisibility: Object.fromEntries(POI_CATEGORY_IDS.map(id => [id, saved.categoryVisibility?.[id] !== false])),
                 corridorEnabled: saved.corridorEnabled === true,
-                corridorKm: Number.isFinite(saved.corridorKm) && saved.corridorKm >= 1 && saved.corridorKm <= 200 ? saved.corridorKm : 20 };
-        } catch { return { globallyVisible: true, categoryVisibility: Object.fromEntries(POI_CATEGORY_IDS.map(id => [id, true])), corridorEnabled: false, corridorKm: 20 }; }
+                corridorKm: Number.isFinite(saved.corridorKm) && saved.corridorKm >= 1 && saved.corridorKm <= 200 ? saved.corridorKm : DEFAULT_POI_CORRIDOR_KM };
+        } catch { return { globallyVisible: true, categoryVisibility: Object.fromEntries(POI_CATEGORY_IDS.map(id => [id, true])), corridorEnabled: false, corridorKm: DEFAULT_POI_CORRIDOR_KM }; }
     };
     let prefs = readPrefs(), pois = [], selectedId = null, editingId = null;
     root.classList.add("poiPanel");
@@ -24,7 +25,8 @@ export function mountPoiView({ root, apiBase = "/api/pois", fetchImpl = globalTh
         <label class="poiGlobalToggle"><input type="checkbox" data-role="global-visibility"> Afficher sur la carte</label></div>
       <fieldset class="poiCategoryFilters"><legend>Catégories visibles sur la carte</legend><div data-role="category-toggles"></div></fieldset>
       <div class="poiCorridorControls"><label><input type="checkbox" data-role="corridor-enabled"> POI proches de la navigation</label>
-        <label>Couloir (km de chaque côté)<input type="number" data-role="corridor-width" min="1" max="200" step="1"></label></div>
+        <label>Couloir (km de chaque côté)<input type="number" data-role="corridor-width" min="1" max="200" step="1"></label>
+        <span class="poiCorridorCount" data-role="corridor-count" role="status" aria-live="polite"></span></div>
       <p class="poiStatus" data-role="map-status" role="status" aria-live="polite"></p>
       <p class="poiStatus" data-role="status" role="status" aria-live="polite"></p>
       <ul class="poiList" data-role="list"></ul>
@@ -206,5 +208,6 @@ export function mountPoiView({ root, apiBase = "/api/pois", fetchImpl = globalTh
             corridorEnabled.checked = prefs.corridorEnabled; corridorWidth.value = String(corridorKm); persistPrefs(); announceCorridor();
         },
         setMapMessage(message) { $('[data-role="map-status"]').textContent = message || ""; },
+        setCorridorCount(text) { $('[data-role="corridor-count"]').textContent = text || ""; },
         dispose() { root.replaceChildren(); root.classList.remove("poiPanel"); } };
 }

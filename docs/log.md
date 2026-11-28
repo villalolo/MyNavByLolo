@@ -17,3 +17,6 @@
 2026-11-28 09:51 | AG2_affichage | DONE | Task G / CODEX-093: + responds in 3 ms at startup, 195% after 3 clicks, one tile render at final zoom, JPEG removed at 14.8 s once tiles cover the view; 10 new tests, suite 718 pass / 12 known drift; preview-pane checks OK | nav-advisor review
 2026-11-28 09:54 | AG1 | DONE | Task F: F1 trends (4717a1b), F2 POI engine-failure-field (ee0d8ca), F3 Fb/Fv CALCULS (8764e18); suite 732/727/0 fail/5 skip; pane + Playwright visual OK, no console errors | nav-advisor review
 2026-11-28 09:55 | AG1 | DONE | Task F fix: CODEX entry renumbered 092 → 094 (092 = AG2 startup preview, 093 reserved for Task G) | nav-advisor
+2026-11-28 10:05 | nav-advisor | START | Task H POI corridor fix sent to AG1 | AG1
+2026-11-28 10:05 | AG1 | START | Task H: POI corridor tolerant of extrapolated route points, 5 km default, N/M count | -
+2026-11-28 10:16 | AG1 | DONE | Task H: corridor accepts extrapolated route points (approximate message), 5 km default, N/M count, readable status; no 2nd bug on inside routes; suite 0 fail | nav-advisor review
