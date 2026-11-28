@@ -701,7 +701,10 @@ function createAromeProvider({root, fetchImpl = fetch, runner = runWgrib, rename
     }
     const cleanupTimer=setInterval(()=>{cleanup().catch(()=>{});},CLEANUP_INTERVAL_MS);
     cleanupTimer.unref?.();
-    return {discover,discoverRemote,start,job,update,cleanup};
+    // Update jobs download GRIB packages; wind jobs only read local data.
+    const activeUpdateJobs=()=>[...jobs.values()].filter(j=>j.key.startsWith('update:')&&!['ready','error'].includes(j.state));
+    function close(){clearInterval(cleanupTimer);}
+    return {discover,discoverRemote,start,job,update,cleanup,activeUpdateJobs,close};
 }
 module.exports={createAromeProvider,AromeError,safeError,parseRuns,parseBlocks,blockHours,selectBlock,cacheKey,validateGrib,runWgrib,extractWind,decodeCsv,inventorySummary,
     parsePublicRunResources,publicRunIsComplete,publicRunTotalBytes,latestCompletePublicRun,latestPublicRun,validateSelectedGroupNames,validatePublicObjectUrl,PUBLIC_GROUPS};

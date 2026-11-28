@@ -11,6 +11,7 @@ import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { resolvePdfMapContext, resolveSatelliteMapContext } from "./map-context-geo.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
+import { installQuitButton } from "./app-quit.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
 import { installAromeView } from "./arome-view.mjs";
 import { createGeographicMap } from "./geographic-map.mjs";
@@ -4178,3 +4179,6 @@ window.MyNavAISiaDiagnostics = {
     boundaryGeoJson: identity => siaModel ? boundaryGeoJson(siaModel.boundaries.find(part => part.source?.uid === String(identity))) : null,
     reload: () => ensureSiaLoaded({ reload: true })
 };
+
+// CODEX-090: toolbar "Quitter" stops the local server and closes the tab when allowed.
+installQuitButton({ window, document });

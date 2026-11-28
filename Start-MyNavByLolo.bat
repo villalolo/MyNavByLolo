@@ -12,7 +12,7 @@ echo ==============================
 echo.
 echo Starting server...
 
-start "MyNavAI Server" /min cmd /k "node server.js"
+start "MyNavAI Server" /min cmd /c "node server.js"
 
 rem Wait approximately 500 ms
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 500"

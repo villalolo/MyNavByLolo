@@ -46,6 +46,7 @@ const STATIC_FILES = new Map([
     ["/js/route-map-background.mjs", ["js/route-map-background.mjs", "text/javascript; charset=utf-8"]],
     ["/js/route-map-viewport.mjs", ["js/route-map-viewport.mjs", "text/javascript; charset=utf-8"]],
     ["/js/map-measurement.mjs", ["js/map-measurement.mjs", "text/javascript; charset=utf-8"]],
+    ["/js/app-quit.mjs", ["js/app-quit.mjs", "text/javascript; charset=utf-8"]],
     ["/js/route-time-markers.mjs", ["js/route-time-markers.mjs", "text/javascript; charset=utf-8"]],
     ["/js/geography.mjs", ["js/geography.mjs", "text/javascript; charset=utf-8"]],
     ["/js/navigation-sheet.mjs", ["js/navigation-sheet.mjs", "text/javascript; charset=utf-8"]],
@@ -643,7 +644,10 @@ function json(res, status, data) {
     res.end(JSON.stringify(data));
 }
 
-function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchImpl, aromeRunner, ignFetchImpl, ignCachePath } = {}) {
+const SHUTDOWN_HARD_TIMEOUT_MS = 5000;
+
+function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchImpl, aromeRunner, ignFetchImpl, ignCachePath,
+    onShutdown = () => {}, shutdownTimeoutMs = SHUTDOWN_HARD_TIMEOUT_MS } = {}) {
     root = fs.realpathSync(root);
     const meteoAuth = meteoFranceAuthenticator || createMeteoFranceAuthenticator({ root });
     const arome = createAromeProvider({ root, ...(aromeFetchImpl ? { fetchImpl: aromeFetchImpl } : {}), ...(aromeRunner ? { runner: aromeRunner } : {}) });
@@ -675,6 +679,34 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
     let ignOffline;
     const getIgnOffline = () => ignOffline ??= createOfflinePreparation({ cache: getIgnCache() });
     const poiApi = registerPoiApi({ root });
+    // Long-running jobs that a shutdown would interrupt (short French labels for the UI).
+    const activeShutdownJobs = () => {
+        const labels = [];
+        if (ignOffline?.status()?.state === "running") labels.push("Téléchargement satellite IGN hors connexion");
+        for (const job of arome.activeUpdateJobs?.() || [])
+            labels.push(job.fileName ? `Mise à jour GRIB AROME (${job.fileName})` : "Mise à jour GRIB AROME");
+        return labels;
+    };
+    let shuttingDown = false;
+    function beginShutdown() {
+        let finished = false;
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(hardTimer);
+            console.log("LoloNavLog arrêté depuis l'application.");
+            onShutdown();
+        };
+        // Hard fallback: stop even if a resource hangs while closing.
+        const hardTimer = setTimeout(finish, shutdownTimeoutMs);
+        hardTimer.unref?.();
+        const closed = new Promise(resolve => server.close(() => resolve()));
+        server.closeAllConnections?.();
+        ignOffline?.cancel();
+        arome.close?.();
+        ignCache?.close();
+        Promise.allSettled([closed, Promise.resolve().then(() => meteoAuth.close?.())]).then(finish);
+    }
     const server = http.createServer(async (req, res) => {
         res.setHeader("X-Content-Type-Options", "nosniff");
         try {
@@ -689,6 +721,19 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
             catch { fail(400, "URL invalide"); }
             if (/[\\\0]/.test(pathname) || pathname.split("/").some(p => p === "." || p === "..")) {
                 fail(400, "Chemin interdit");
+            }
+            if (pathname === "/api/shutdown") {
+                if (req.method !== "POST") fail(405, "Méthode non autorisée");
+                const body = await readBody(req);
+                if (!object(body) || Object.keys(body).some(key => key !== "force") || (Object.hasOwn(body, "force") && typeof body.force !== "boolean"))
+                    fail(422, "Requête d'arrêt invalide");
+                if (shuttingDown) return json(res, 202, { shuttingDown: true });
+                const activeJobs = activeShutdownJobs();
+                if (activeJobs.length && body.force !== true)
+                    return json(res, 409, { error: "Des traitements longs sont en cours.", activeJobs });
+                shuttingDown = true;
+                res.on("finish", beginShutdown);
+                return json(res, 202, { shuttingDown: true });
             }
             if (await poiApi.handle(req, res)) return;
             if (pathname === "/api/ign/status") {
@@ -922,7 +967,7 @@ function createServer({ root = __dirname, meteoFranceAuthenticator, aromeFetchIm
 }
 
 if (require.main === module) {
-    const server = createServer();
+    const server = createServer({ onShutdown: () => process.exit(0) });
     server.on("error", error => {
         console.error(error.code === "EADDRINUSE" ? "Le port 3000 est déjà utilisé. Arrêtez l'ancien serveur." : error.message);
         process.exitCode = 1;

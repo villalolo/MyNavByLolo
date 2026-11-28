@@ -4,6 +4,48 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-090 — Quitter button (2026-11-28)
+
+The toolbar ends with a **Quitter** button (`#quitApp`), placed after `#status` at the far right. It uses the existing restrained danger style (`--danger`, `--danger-soft`), with no new colors. The client logic is in `js/app-quit.mjs`, imported by `js/app.js`, which calls `installQuitButton({ window, document })` once at the end of startup. The module is in the server's static allowlist.
+
+Click flow:
+- A `confirm()` asks "Quitter LoloNavLog ? Le serveur sera arrêté. Les modifications non enregistrées seront perdues." Cancel does nothing.
+- On OK, the client sends `POST /api/shutdown` with JSON `{}`.
+- On 202, the page body is replaced with a centered message, "LoloNavLog est arrêté. Vous pouvez fermer cet onglet.", and then `window.close()` is called.
+- On 409, a second confirm lists the active jobs and, if accepted, resends `{"force":true}`.
+- On any other status or a network error, the message goes to `#status` and the app stays as it is.
+
+Browser behaviour of `window.close()`: Chrome and Edge allow it for a tab whose history has a single entry, as when the `.bat` opens the tab directly. A tab with history, or Firefox, keeps the stopped message instead. A page refresh never stops the server: there is no beforeunload, heartbeat or auto-stop when a tab closes.
+
+`POST /api/shutdown` in `server.js`:
+- It goes through the same Host, Origin and `Sec-Fetch-Site` checks as every API, and needs `Content-Type: application/json`.
+- The body may contain only an optional Boolean `force`; anything else returns 422.
+- Any method other than POST returns 405, a foreign Origin returns 403, and a wrong Content-Type returns 415.
+
+409 job guard: without `force:true`, the server answers 409 `{error, activeJobs}` while either kind of long job is active:
+- an IGN offline corridor download in state `running` ("Téléchargement satellite IGN hors connexion"); paused, partial, cancelled and complete jobs do not block;
+- an AROME GRIB update job that is not `ready` or `error` ("Mise à jour GRIB AROME", with the current file name when known). Wind extraction jobs only read local data and do not block.
+
+Otherwise the server answers 202 `{"shuttingDown":true}`. A later shutdown request while stopping also gets 202 and does not start a second shutdown.
+
+Once the 202 response has finished, the server shuts down:
+- `server.close()` and `server.closeAllConnections()`;
+- cancels the IGN offline job (successful tiles are kept);
+- clears the AROME hourly cleanup interval with the new `arome.close()`;
+- closes the IGN MBTiles database;
+- closes the Météo-France persistent Chromium context with the new `meteoFranceAuthenticator.close()`, if one was opened.
+
+SOFIA launches and closes its own browser for each request, so the server owns no SOFIA browser. Then it logs `LoloNavLog arrêté depuis l'application.` and calls `onShutdown`. A hard timer (5 s by default, `shutdownTimeoutMs`) calls `onShutdown` anyway if a resource hangs. `onShutdown` is called at most once.
+
+`createServer()` accepts `onShutdown` (default no-op) and `shutdownTimeoutMs`. Only the `require.main === module` block passes `() => process.exit(0)`, so tests never exit their process.
+
+`Start-MyNavByLolo.bat` now starts the server with `cmd /c "node server.js"` instead of `cmd /k`. The minimized server window therefore closes when node exits.
+
+`test/app-shutdown.test.js` covers the endpoint and the client flow:
+- Endpoint: 405, 403 (Origin and cross-site), 415 and 422; 202 with a single `onShutdown` call and the server no longer listening; concurrent requests; the hard fallback.
+- 409 job guard: real IGN offline and AROME update jobs held pending by mocked fetches; a paused IGN job does not block; `force:true`.
+- Client, with DOM stubs: cancel, 202 message and `window.close()`, 409 confirm and force, declined warning, and HTTP or network errors shown in `#status`.
+
 # LoloNavLog technical context and working instructions
 
 ## CODEX-089 - Restore the SIA PDF print callback and await map readiness (2026-11-22)

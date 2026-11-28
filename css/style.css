@@ -407,6 +407,7 @@ body {
 }
 
 #toolbar #centerRoute { white-space: nowrap; font-size: 14px; }
+#toolbar #quitApp { flex: none; white-space: nowrap; font-size: 14px; }
 #mapBackgroundLabel { color: #ddd; white-space: nowrap; font-size: 13px; flex: 0 0 auto; }
 #aromeMapSelect { max-width: 210px; min-width: 155px; flex: 0 0 auto; }
 #ignCacheStatus { max-width: 230px; color: #f0dc58; font-size: 12px; }
@@ -960,6 +961,7 @@ select:disabled {
 
 #deleteRoute,
 #deleteAircraft,
+#toolbar #quitApp,
 .deleteWaypoint {
     color: var(--danger);
     background: var(--danger-soft);
@@ -968,6 +970,7 @@ select:disabled {
 
 #deleteRoute:hover:not(:disabled),
 #deleteAircraft:hover:not(:disabled),
+#toolbar #quitApp:hover:not(:disabled),
 .deleteWaypoint:hover:not(:disabled) {
     color: var(--text-primary);
     background: color-mix(in srgb, var(--danger) 28%, var(--bg-control));

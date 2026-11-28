@@ -1194,7 +1194,14 @@ function createMeteoFranceAuthenticator({ root, browserEngine = chromium, env = 
         },
         // Legacy helper retained for compatibility; no AROME UI or local HTTP route invokes it.
         renewApiKey,
-        clearTokenCache() { cache = null; }
+        clearTokenCache() { cache = null; },
+        // Closes the persistent Chromium context if this process opened one.
+        async close() {
+            const pending = sessionPromise;
+            sessionPromise = null;
+            if (!pending) return;
+            try { const active = await pending; await active?.context?.close?.(); } catch {}
+        }
     };
 }
 
