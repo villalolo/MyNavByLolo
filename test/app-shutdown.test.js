@@ -251,3 +251,117 @@ test("client: HTTP and network errors are shown in #status and keep the app", as
     assert.match(offline.elements.get("status").textContent, /Failed to fetch/);
     assert.equal(offline.closed, 0);
 });
+
+// ---------- CODEX-091: quit dialog actions (injected callbacks) ----------
+
+function actionClient(action, { saveResult = true, responses = [{ status: 202, body: { shuttingDown: true } }] } = {}) {
+    const ui = clientStub({ responses });
+    ui.saveCalls = 0;
+    ui.options = { chooseQuitAction: async () => action, saveSession: async () => { ui.saveCalls++; return saveResult; } };
+    return ui;
+}
+
+test("client dialog: dirty → Sauver et quitter saves, then shuts down", async () => {
+    const { installQuitButton } = await import("../js/app-quit.mjs");
+    const ui = actionClient("save");
+    installQuitButton({ window: ui.window, document: ui.document, ...ui.options });
+    assert.equal(await ui.elements.get("quitApp").handlers.click(), "stopped");
+    assert.equal(ui.saveCalls, 1);
+    assert.equal(ui.requests.length, 1);
+    assert.equal(ui.closed, 1);
+    assert.equal(ui.asked.length, 0, "no window.confirm when the dialog is supplied");
+});
+
+test("client dialog: failed save or declined overwrite does not shut down", async () => {
+    const { installQuitButton } = await import("../js/app-quit.mjs");
+    // saveSession() returns false both for validation errors and for a declined overwrite confirm.
+    for (const label of ["validation error", "overwrite declined"]) {
+        const ui = actionClient("save", { saveResult: false });
+        installQuitButton({ window: ui.window, document: ui.document, ...ui.options });
+        assert.equal(await ui.elements.get("quitApp").handlers.click(), "save-failed", label);
+        assert.equal(ui.saveCalls, 1);
+        assert.equal(ui.requests.length, 0, label);
+        assert.equal(ui.closed, 0);
+        assert.equal(ui.document.body.children[0].tagName, "main");
+    }
+});
+
+test("client dialog: Quitter sans sauver shuts down without saving; Annuler does nothing", async () => {
+    const { installQuitButton } = await import("../js/app-quit.mjs");
+    const discard = actionClient("discard");
+    installQuitButton({ window: discard.window, document: discard.document, ...discard.options });
+    assert.equal(await discard.elements.get("quitApp").handlers.click(), "stopped");
+    assert.equal(discard.saveCalls, 0);
+    assert.equal(discard.requests.length, 1);
+
+    for (const action of ["cancel", undefined, "unexpected"]) {
+        const cancel = actionClient(action);
+        installQuitButton({ window: cancel.window, document: cancel.document, ...cancel.options });
+        assert.equal(await cancel.elements.get("quitApp").handlers.click(), "cancelled");
+        assert.equal(cancel.saveCalls, 0);
+        assert.equal(cancel.requests.length, 0);
+        assert.equal(cancel.closed, 0);
+    }
+});
+
+test("client dialog: save succeeds, then the 409 job confirm still applies", async () => {
+    const { installQuitButton } = await import("../js/app-quit.mjs");
+    const ui = actionClient("save", { responses: [{ status: 409, body: { activeJobs: ["Mise à jour GRIB AROME"] } }] });
+    ui.window.confirm = message => { ui.asked.push(message); return false; };
+    installQuitButton({ window: ui.window, document: ui.document, ...ui.options });
+    assert.equal(await ui.elements.get("quitApp").handlers.click(), "cancelled");
+    assert.equal(ui.saveCalls, 1);
+    assert.match(ui.asked[0], /Mise à jour GRIB AROME/);
+    assert.equal(ui.closed, 0);
+});
+
+function dialogStub() {
+    const parts = {};
+    for (const name of ["unsaved", "route", "clean", "save", "discard", "cancel"])
+        parts[name] = { hidden: false, textContent: "", focused: false, focus() { this.focused = true; } };
+    parts.discard.textContent = "Quitter sans sauver";
+    const dialog = { returnValue: "x", open: false, listeners: {},
+        querySelector: selector => parts[selector.match(/data-quit="(\w+)"/)[1]],
+        addEventListener(type, handler) { this.listeners[type] = handler; },
+        showModal() { this.open = true; },
+        close(value = "") { this.returnValue = value; this.open = false; this.listeners.close?.(); } };
+    return { dialog, parts };
+}
+
+test("quit dialog: dirty variant shows the warning, route name and three buttons", async () => {
+    const { openQuitDialog } = await import("../js/app-quit.mjs");
+    const { dialog, parts } = dialogStub();
+    const choice = openQuitDialog({ dialog, dirty: true, routeName: "" });
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.returnValue, "");
+    assert.equal(parts.unsaved.hidden, false);
+    assert.equal(parts.route.hidden, false);
+    assert.equal(parts.route.textContent, "Route : Route sans nom");
+    assert.equal(parts.clean.hidden, true);
+    assert.equal(parts.save.hidden, false);
+    assert.equal(parts.discard.textContent, "Quitter sans sauver");
+    assert.equal(parts.cancel.focused, true, "safe default focus");
+    dialog.close("save");
+    assert.equal(await choice, "save");
+});
+
+test("quit dialog: clean variant has Quitter + Annuler; Escape means cancel", async () => {
+    const { openQuitDialog } = await import("../js/app-quit.mjs");
+    const { dialog, parts } = dialogStub();
+    const choice = openQuitDialog({ dialog, dirty: false, routeName: "Candi" });
+    assert.equal(parts.unsaved.hidden, true);
+    assert.equal(parts.route.hidden, true);
+    assert.equal(parts.clean.hidden, false);
+    assert.equal(parts.save.hidden, true);
+    assert.equal(parts.discard.textContent, "Quitter");
+    dialog.close("discard");
+    assert.equal(await choice, "discard");
+
+    const escaped = openQuitDialog({ dialog, dirty: true, routeName: "Candi" });
+    assert.equal(parts.route.textContent, "Route : Candi");
+    dialog.close(""); // Escape closes a modal dialog with an empty returnValue
+    assert.equal(await escaped, "cancel");
+    const cancelled = openQuitDialog({ dialog, dirty: true, routeName: "Candi" });
+    dialog.close("cancel");
+    assert.equal(await cancelled, "cancel");
+});

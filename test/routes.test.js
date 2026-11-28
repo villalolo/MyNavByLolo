@@ -521,6 +521,33 @@ test("UI save/load/delete writes files and recalculates navigation with persiste
     assert.equal(ui.context.waypoints.length, 2);
 });
 
+test("CODEX-091 quit dirty rule: saved or loaded routes are clean; route or context edits make them dirty", async t => {
+    const f = await fixture(t), ui = client(f.base);
+    const dirty = () => vm.runInContext("isRouteSessionDirty()", ui.context);
+    assert.equal(dirty(), false, "no waypoints: nothing to save");
+    ui.context.waypoints = route().waypoints.map(wp => ({ ...wp, altitude: wp.altitudeFt, id: randomUUID() }));
+    ui.element("routeName").value = "Quit Dirty";
+    assert.equal(dirty(), true, "never saved");
+    await ui.click("saveRoute");
+    assert.equal(ui.element("savedRoutes").value, "Quit-Dirty.json");
+    assert.equal(dirty(), false, "just saved");
+    const saved = (await f.request("/api/routes/Quit-Dirty.json")).data;
+    assert.deepEqual(JSON.parse(vm.runInContext("JSON.stringify(currentRouteDocument())", ui.context)).waypoints, saved.waypoints);
+    ui.element("windDirection").value = "270";
+    assert.equal(dirty(), true, "wind edit");
+    await ui.click("loadRoute");
+    assert.equal(dirty(), false, "just loaded");
+    assert.equal(dirty(), false, "re-reading does not change the state");
+    ui.context.waypoints[0].x += 10;
+    assert.equal(dirty(), true, "waypoint moved");
+    await ui.click("loadRoute");
+    assert.equal(dirty(), false);
+    ui.element("routeName").value = "Quit Dirty renamed";
+    assert.equal(dirty(), true, "renamed");
+    ui.context.waypoints = [];
+    assert.equal(dirty(), false, "empty route");
+});
+
 test("timer UI persists UUID selection on disk, recalculates and falls back after deletion", async t => {
     const f = await fixture(t), ui = client(f.base);
     ui.context.waypoints = [

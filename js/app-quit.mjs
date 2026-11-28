@@ -1,8 +1,9 @@
-// CODEX-090: "Quitter" stops the local Node server, then closes the tab when the browser allows it.
+// CODEX-090/091: "Quitter" stops the local Node server, then closes the tab when the browser allows it.
 
 export const QUIT_CONFIRM_MESSAGE =
     "Quitter LoloNavLog ? Le serveur sera arrêté. Les modifications non enregistrées seront perdues.";
 export const STOPPED_MESSAGE = "LoloNavLog est arrêté. Vous pouvez fermer cet onglet.";
+export const QUIT_ACTIONS = ["save", "discard", "cancel"];
 
 async function postShutdown(fetchImpl, force) {
     const response = await fetchImpl("/api/shutdown", {
@@ -32,9 +33,16 @@ export function showStoppedPage(document) {
     body.append(message);
 }
 
-// Returns "cancelled", "stopped" or "error"; exported for DOM-stub tests.
-export async function quitApplication({ window, document, fetchImpl = window.fetch.bind(window), status }) {
-    if (!window.confirm(QUIT_CONFIRM_MESSAGE)) return "cancelled";
+// Fallback when no dialog is supplied: a plain confirm meaning "quit without saving".
+const confirmQuitAction = window => async () => window.confirm(QUIT_CONFIRM_MESSAGE) ? "discard" : "cancel";
+
+// Returns "cancelled", "save-failed", "stopped" or "error"; exported for DOM-stub tests.
+// chooseQuitAction() → "save" | "discard" | "cancel"; saveSession() → true only when the route was saved.
+export async function quitApplication({ window, document, fetchImpl = window.fetch.bind(window), status,
+    chooseQuitAction = confirmQuitAction(window), saveSession = async () => false }) {
+    const action = await chooseQuitAction();
+    if (!QUIT_ACTIONS.includes(action) || action === "cancel") return "cancelled";
+    if (action === "save" && !(await saveSession())) return "save-failed";
     try {
         let result = await postShutdown(fetchImpl, false);
         if (result.status === 409) {
@@ -58,9 +66,29 @@ export async function quitApplication({ window, document, fetchImpl = window.fet
 }
 
 export function installQuitButton({ window, document, button = document.getElementById("quitApp"),
-    status = document.getElementById("status"), fetchImpl } = {}) {
+    status = document.getElementById("status"), fetchImpl, chooseQuitAction, saveSession } = {}) {
     if (!button) return null;
-    const handler = () => quitApplication({ window, document, status, ...(fetchImpl ? { fetchImpl } : {}) });
+    const handler = () => quitApplication({ window, document, status, ...(fetchImpl ? { fetchImpl } : {}),
+        ...(chooseQuitAction ? { chooseQuitAction } : {}), ...(saveSession ? { saveSession } : {}) });
     button.addEventListener("click", handler);
     return handler;
+}
+
+// Opens the native quit <dialog> in its dirty or clean variant; resolves with the chosen action.
+export function openQuitDialog({ dialog, dirty, routeName }) {
+    const part = name => dialog.querySelector(`[data-quit="${name}"]`);
+    part("unsaved").hidden = !dirty;
+    part("route").hidden = !dirty;
+    part("route").textContent = `Route : ${routeName || "Route sans nom"}`;
+    part("clean").hidden = dirty;
+    part("save").hidden = !dirty;
+    part("discard").textContent = dirty ? "Quitter sans sauver" : "Quitter";
+    dialog.returnValue = "";
+    return new Promise(resolve => {
+        dialog.addEventListener("close", () => {
+            resolve(["save", "discard"].includes(dialog.returnValue) ? dialog.returnValue : "cancel");
+        }, { once: true });
+        dialog.showModal();
+        part("cancel").focus?.();
+    });
 }

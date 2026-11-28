@@ -4,6 +4,46 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-091 — Quit dialog with unsaved-route warning (2026-11-28)
+
+This supersedes the CODEX-090 `confirm()` step. **Quitter** now opens the native `<dialog id="quitDialog">`. It is styled with the CODEX-010 tokens and sits before `#navLogPreview` in `index.html`.
+
+The dialog has two variants:
+- **Dirty:**
+  - title "Quitter LoloNavLog";
+  - "Attention : votre session n'est pas sauvegardée.";
+  - "Route : <name>", or "Route sans nom" when the name is empty;
+  - buttons **Sauver et quitter** (violet `--accent`), **Quitter sans sauver** (restrained `--danger`) and **Annuler**.
+- **Clean:** "Quitter LoloNavLog ? Le serveur sera arrêté.", with **Quitter** (danger) and **Annuler**.
+
+Annuler, Escape, or any other way of closing the dialog cancels, and nothing happens. Focus starts on Annuler.
+
+**Session and dirty rule.** The session is the current route document described in CODEX-016: waypoints, aircraft reference, TAS and consumption, units, wind, magnetic declination, timer, reverse direction and planned return. `currentRouteDocument()` in `js/app.js` builds that document. It was extracted unchanged from the former save handler and is the object both saving and dirty detection use.
+
+`lastPersistedRouteJson` holds `JSON.stringify(currentRouteDocument())`. It is set after every successful save, and after every successful route load once navigation and centering are restored. The session is dirty when `waypoints.length > 0` and the current document differs from that snapshot. A route that has never been saved therefore counts as dirty. With no waypoints there is nothing to save, so the session is never dirty. There is no per-handler dirty flag.
+
+**Sauver et quitter** runs `saveCurrentRoute()` inside `routeAction()`. This is the same code as the **Sauver la route** button: the name, waypoint and consumption validations, and `persistRoute()` with its overwrite `confirm`.
+- A validation or server error is shown the usual way (route panel plus `#status`). The ROUTE domain is selected, `#routeName` gets focus, and the app does not quit.
+- A declined overwrite returns `null`, and the app does not quit.
+- Only after a successful save does the CODEX-090 shutdown flow continue: the 409 active-jobs confirm is unchanged, then the 202 stopped page and `window.close()`.
+
+**Quitter sans sauver** goes straight to that shutdown flow.
+
+`js/app-quit.mjs` takes injected callbacks: `chooseQuitAction()` returns `"save" | "discard" | "cancel"`, and `saveSession()` returns `true` only when the route was saved. `openQuitDialog({ dialog, dirty, routeName })` drives the dialog variants. When no dialog is supplied, a `confirm()` fallback means "discard".
+
+**Limits.** The dirty rule covers only the route document. These are not detected and are lost on quit without a warning:
+- an unsaved calibration;
+- unsaved aircraft-profile edits;
+- PDF-filter profile edits;
+- POI form drafts;
+- weather, NOTAM or print selections, and temporary measurements.
+
+A loaded route whose aircraft profile overrides the file's TAS or consumption is compared with the state right after loading, not with the file text.
+
+Tests:
+- `test/app-shutdown.test.js` (18 tests): save then shutdown, failed save, declined overwrite, discard without saving, cancel, unexpected values, save followed by the 409 confirm, and both dialog variants including Escape.
+- `test/routes.test.js`, through the existing source-slice harness: a saved or loaded route is clean, and re-reading it stays clean. Editing the wind, moving a waypoint or renaming makes it dirty; an empty route is clean.
+
 ## CODEX-090 — Quitter button (2026-11-28)
 
 The toolbar ends with a **Quitter** button (`#quitApp`), placed after `#status` at the far right. It uses the existing restrained danger style (`--danger`, `--danger-soft`), with no new colors. The client logic is in `js/app-quit.mjs`, imported by `js/app.js`, which calls `installQuitButton({ window, document })` once at the end of startup. The module is in the server's static allowlist.

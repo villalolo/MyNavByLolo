@@ -11,7 +11,7 @@ import { APPLICATION_TITLE, buildNavigationDocumentTitle, setTemporaryPrintTitle
 import { installMapInteraction, mapPointToPdf } from "./map-interaction.mjs";
 import { resolvePdfMapContext, resolveSatelliteMapContext } from "./map-context-geo.mjs";
 import { createMapMeasurement } from "./map-measurement.mjs";
-import { installQuitButton } from "./app-quit.mjs";
+import { installQuitButton, openQuitDialog } from "./app-quit.mjs";
 import { installWaypointDragging, previewWaypointDrag } from "./waypoint-drag.mjs";
 import { installAromeView } from "./arome-view.mjs";
 import { createGeographicMap } from "./geographic-map.mjs";
@@ -3345,20 +3345,16 @@ async function persistRoute(route) {
     }
 }
 
-saveRouteButton.addEventListener("click", () => routeAction(async () => {
-    const name = routeName.value.trim();
-    if (!name) throw new Error("Donne un nom à la route");
-    if (!waypoints.length) throw new Error("Aucun waypoint à sauvegarder");
-    const consumptionLph = Number(fuelConsumption.value);
-    if (!isValidFuelConsumption(consumptionLph)) throw new Error("Consommation (L/h) : nombre fini strictement positif requis");
-    const result = await persistRoute({
+// The saved route document is the whole working session (route plus navigation context, CODEX-016).
+function currentRouteDocument() {
+    return {
         format: "mynavai-route",
         version: 1,
-        name,
+        name: routeName.value.trim(),
         map: "marseille-2026.pdf",
         page: MAP_PAGE,
         speedKt: canonicalSpeedKt,
-        fuelConsumptionLph: consumptionLph,
+        fuelConsumptionLph: Number(fuelConsumption.value),
         selectedAircraftId: selectedAircraftFilename || null,
         speedUnit: speedUnit.value,
         distanceUnit: distanceUnit.value,
@@ -3372,10 +3368,33 @@ saveRouteButton.addEventListener("click", () => routeAction(async () => {
             id: wp.id, name: wp.name, altitude: wp.altitude ?? null,
             altitudeReference: wp.altitudeReference ?? null, qnh: waypointQnh(wp.qnh), x: wp.x, y: wp.y
         }))
-    });
-    if (!result) return;
+    };
+}
+
+// CODEX-091: snapshot of the last saved or loaded route document; null until one exists.
+let lastPersistedRouteJson = null;
+function isRouteSessionDirty() {
+    return waypoints.length > 0 && JSON.stringify(currentRouteDocument()) !== lastPersistedRouteJson;
+}
+
+// Validates and saves; returns the API result, or null when the overwrite confirm is declined.
+async function saveCurrentRoute() {
+    const name = routeName.value.trim();
+    if (!name) throw new Error("Donne un nom à la route");
+    if (!waypoints.length) throw new Error("Aucun waypoint à sauvegarder");
+    const consumptionLph = Number(fuelConsumption.value);
+    if (!isValidFuelConsumption(consumptionLph)) throw new Error("Consommation (L/h) : nombre fini strictement positif requis");
+    const route = currentRouteDocument();
+    const result = await persistRoute(route);
+    if (!result) return null;
+    lastPersistedRouteJson = JSON.stringify(route);
     await updateSavedRouteList(result.filename);
     status.textContent = 'Route "' + result.name + '" sauvegardée';
+    return result;
+}
+
+saveRouteButton.addEventListener("click", () => routeAction(async () => {
+    await saveCurrentRoute();
 }));
 
 loadRouteButton.addEventListener("click", () => routeAction(async () => {
@@ -3433,6 +3452,7 @@ loadRouteButton.addEventListener("click", () => routeAction(async () => {
     updateWaypointList();
     drawOverlay();
     await centerRouteViewport({ waitForMap: true });
+    lastPersistedRouteJson = JSON.stringify(currentRouteDocument());
     routeStorageStatus.textContent = aircraftWarning;
     status.textContent = 'Route "' + route.name + '" chargée';
 }));
@@ -4180,5 +4200,20 @@ window.MyNavAISiaDiagnostics = {
     reload: () => ensureSiaLoaded({ reload: true })
 };
 
-// CODEX-090: toolbar "Quitter" stops the local server and closes the tab when allowed.
-installQuitButton({ window, document });
+// CODEX-090/091: toolbar "Quitter" offers to save an unsaved route, then stops the local server.
+async function saveSessionBeforeQuit() {
+    let saved = false, failed = false;
+    await routeAction(async () => {
+        try { saved = Boolean(await saveCurrentRoute()); }
+        catch (error) { failed = true; throw error; }
+    });
+    if (failed) {
+        domainButtons.route?.click();
+        routeName.focus();
+    }
+    return saved;
+}
+installQuitButton({ window, document,
+    chooseQuitAction: () => openQuitDialog({ dialog: document.getElementById("quitDialog"),
+        dirty: isRouteSessionDirty(), routeName: routeName.value.trim() }),
+    saveSession: saveSessionBeforeQuit });

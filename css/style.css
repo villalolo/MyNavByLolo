@@ -1207,7 +1207,34 @@ dialog {
 }
 
 #waypointDialog,
-#calibrationDialog { border: 1px solid var(--border); }
+#calibrationDialog,
+#quitDialog { border: 1px solid var(--border); }
+
+/* CODEX-091 quit dialog: violet save, restrained danger discard, neutral cancel. */
+#quitDialog { max-width: 460px; }
+#quitDialog h3 { margin-top: 0; }
+#quitDialog .quitDialogWarning { color: var(--warning); font-weight: bold; }
+#quitDialog .quitDialogRoute { color: var(--text-secondary); }
+#quitDialog .dialogButtons button {
+    color: var(--text-primary);
+    background: var(--bg-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+}
+#quitDialog .dialogButtons button:hover { background: var(--bg-control-hover); border-color: var(--text-muted); }
+#quitDialog #quitSave { background: var(--accent); border-color: var(--accent); }
+#quitDialog #quitSave:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+#quitDialog #quitDiscard {
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+#quitDialog #quitDiscard:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--danger) 28%, var(--bg-control));
+    border-color: var(--danger);
+}
+#quitDialog [hidden] { display: none; }
 
 dialog::backdrop { background: rgba(3, 3, 6, 0.72); }
 dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius-control); }

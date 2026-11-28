@@ -485,6 +485,20 @@
 
 </div>
 
+<dialog id="quitDialog" aria-labelledby="quitDialogTitle">
+    <form method="dialog">
+        <h3 id="quitDialogTitle">Quitter LoloNavLog</h3>
+        <p data-quit="unsaved" class="quitDialogWarning">Attention : votre session n'est pas sauvegardée.</p>
+        <p data-quit="route" class="quitDialogRoute"></p>
+        <p data-quit="clean">Quitter LoloNavLog ? Le serveur sera arrêté.</p>
+        <div class="dialogButtons">
+            <button data-quit="save" id="quitSave" type="submit" value="save">Sauver et quitter</button>
+            <button data-quit="discard" id="quitDiscard" type="submit" value="discard">Quitter sans sauver</button>
+            <button data-quit="cancel" id="quitCancel" type="submit" value="cancel">Annuler</button>
+        </div>
+    </form>
+</dialog>
+
 <section id="navLogPreview" aria-label="Aperçu du NavLog" hidden>
     <div id="navLogPreviewContent">
 <section id="navigationPrintSheet" class="navLogPreviewPage" aria-label="Feuille de navigation">
