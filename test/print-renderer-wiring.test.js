@@ -68,7 +68,8 @@ function onlyMainMapSelection() {
 test('the default HTML and application module wire SIA PDF through the real composer map builder', async () => {
     const html = fs.readFileSync('index.html','utf8');
     assert.match(html, /<option value="\/maps\/marseille-2026\.pdf" selected>Carte aviation PDF<\/option>/);
-    assert.match(appSource, /localStorage\.getItem\("lolonavlog\.map-background\.v1"\) === "ign-satellite"/);
+    // CODEX-101: every startup begins on the PDF background; no stored background is restored.
+    assert.match(appSource, /^let satelliteBackground = false;$/m);
     assert.match(appSource, /appendPoiPrintMarkers, appendPrintTimingMarks, appendMagneticCourseAnnotations,[\s\S]*?renderVisibleMap/,
         'renderVisibleMap must be a named binding in the application module');
     assert.match(functionSource, /async function ensurePrintMapReady\(\)[\s\S]*?await mapLoadPromise[\s\S]*?await initializePdfRendering\(\)[\s\S]*?await waitForRenderIdle\(\)/);

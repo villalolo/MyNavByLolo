@@ -14,7 +14,8 @@ const svgNode = (name, attributes = {}) => {
 export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap, waitForBaseMap,
     getPOIs = () => [], getPoiDisplayFilters = () => ({ globallyVisible: true, categoryVisibility: {} }),
     getPoiCorridorFilter = () => ({ enabled: false, corridorKm: DEFAULT_POI_CORRIDOR_KM }), onPOISelect = () => {},
-    movePOI = async () => { throw new Error('Gestionnaire POI indisponible.'); }, onPoiMoveError = () => {} }) {
+    movePOI = async () => { throw new Error('Gestionnaire POI indisponible.'); }, onPoiMoveError = () => {},
+    getBackgroundValue = null }) {
     const el = id => document.getElementById(id), viewport = el('aromeMapViewport'), map = el('aromeMap');
     const overlay = el('aromeBarbs'), routeOverlay=el('aromeRoute'), status = el('aromeStatus');
     const poiOverlayRoot=el('aromePoiOverlay'), poiOverlay=poiOverlayRoot?createPoiOverlay({element:poiOverlayRoot,onSelect:onPOISelect,
@@ -261,7 +262,9 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
         if(requestedSatellite||pendingSatelliteMode)mapSelect.value='ign-satellite';
         else if(context?.mapId&&mapCatalog.some(item=>item.id===context.mapId))mapSelect.value=context.mapId;
         else if(mapCatalog.length)mapSelect.value=mapCatalog[0].id;
-        try{if(globalThis.localStorage?.getItem('lolonavlog.map-background.v1')==='ign-satellite')mapSelect.value='ign-satellite';}catch{}
+        // CODEX-101: the value comes from the app's current background, never from browser storage.
+        const appValue=getBackgroundValue?.();
+        if(appValue&&[...(mapSelect.children||[])].some(option=>option.value===appValue))mapSelect.value=appValue;
         // Satellite remains a valid background even when no PDF map is
         // available in the ROUTE catalogue. Keep the shared selector usable.
         mapSelect.disabled=false;

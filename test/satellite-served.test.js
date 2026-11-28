@@ -47,7 +47,7 @@ test("HTTP-served app exposes the shared IGN selector and offline controls", asy
         assert.doesNotMatch(html, /data-print-item="pois"/,
             "the former global POI checkbox is replaced by per-map controls");
         assert.match(html, /<header id="toolbar">[\s\S]*?<label id="mapBackgroundLabel" for="aromeMapSelect">Fond<\/label>/);
-        assert.match(html, /<select id="aromeMapSelect" aria-label="Fond de carte">[\s\S]*?value="ign-satellite">Satellite [—\u2014] IGN/);
+        assert.match(html, /<select id="aromeMapSelect" aria-label="Fond de carte" autocomplete="off">[\s\S]*?value="ign-satellite">Satellite [—\u2014] IGN/);
         assert.ok(html.indexOf('id="mapBackgroundLabel"') < html.indexOf('id="zoomOut"'), "map selection appears before other toolbar controls that can overflow");
         assert.match(html, /id="ignRefreshVisible"/);
         assert.match(html, /id="ignOfflinePanel" hidden/);

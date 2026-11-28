@@ -25,7 +25,8 @@ test("existing Fond selector, PDF filter state, IGN refresh controls and geograp
     assert.match(html,/value="\/maps\/marseille-2026\.pdf" selected>Carte aviation PDF/);
     assert.match(html,/value="ign-satellite">Satellite — IGN/);
     assert.match(html,/id="ignRefreshVisible"[^>]*>Actualiser les images/);
-    assert.match(app,/lolonavlog\.map-background\.v1/);
+    // CODEX-101: startup always shows the PDF; the former stored background key is no longer used.
+    assert.doesNotMatch(app,/lolonavlog\.map-background\.v1/);
     // CODEX-098: timer marks project extrapolated positions too; only unavailable ones are skipped.
     assert.match(app,/if \(!geographic\) return null;/);
     assert.doesNotMatch(app,/geographic\.extrapolated\) return null/);

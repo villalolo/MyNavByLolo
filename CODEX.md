@@ -4,6 +4,47 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-101 — Startup background is always Carte aviation PDF (2026-11-28)
+
+This supersedes the startup restoration of `lolonavlog.map-background.v1` described in CODEX-070 and CODEX-079.
+
+**Problem.** After a session that ended on Satellite — IGN, the next startup could show « Satellite — IGN » in the Fond dropdown while the PDF chart was displayed.
+
+**Root cause.**
+- `js/app.js` initialised `satelliteBackground` from the stored key, so the dropdown was set to `ign-satellite` at startup.
+- `updateSatelliteVisibility()`, which actually shows the IGN map, only runs on a domain switch or a Fond change. It never ran at startup, so the PDF stayed visible under an IGN dropdown.
+- Separately, `js/arome-view.mjs` forced the shared dropdown to `ign-satellite` from the same key each time AROME rebuilt it, whatever the app was displaying.
+- The app also restored a stored « Carte sans aéro » profile at startup.
+
+**Fix.**
+- Every startup begins on « Carte aviation PDF » (`/maps/marseille-2026.pdf`): `let satelliteBackground = false`, and no stored profile is restored.
+- The key is no longer read or written anywhere. The user's old stored value is left untouched.
+- `#aromeMapSelect` has `autocomplete="off"`, so the browser cannot restore a stale dropdown value.
+- A `pageshow` listener puts the dropdown back on the displayed background after a back/forward-cache restore.
+- `installAromeView()` takes a `getBackgroundValue` option. `app.js` passes `backgroundSelectValue()`, and the AROME catalogue rebuild selects that value. The dropdown therefore keeps showing the displayed background: PDF, Carte sans aéro or IGN.
+- The CODEX-092 startup JPEG uses the plain `pdf` background (`GET /api/map-preview?background=pdf`). Nothing else used the key.
+
+**Unchanged.** In-session choices work as before: IGN, Carte sans aéro and back to PDF, the AROME domain, and the CODEX-087 viewport transfer.
+
+**Tests.** `test/startup-background.test.js` (6 tests):
+- Through the real `app.js` startup block, a stored `ign-satellite` or `pdf-profile:carte-sans-aero.json` gives the PDF dropdown, no satellite and no profile applied, and the key is never read.
+- In-session IGN → PDF → sans aéro works, nothing is written, and `pageshow` resynchronises a stale value.
+- The HTML has `autocomplete="off"` and no code references the key.
+- Through the real `installAromeView()` with the key stored as IGN, the selector rebuild keeps PDF (no satellite) and keeps Carte sans aéro.
+
+`test/satellite-served.test.js`, `test/satellite-map.test.js` and `test/print-renderer-wiring.test.js` now assert the new markup and the absence of the key.
+
+Full suite: 777 tests, 772 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001):
+- With the key stored as `ign-satellite`, real page reloads (`performance.now()` reset each time) showed « Carte aviation PDF », the PDF map and a hidden satellite every time. The same held with the key stored as `pdf-profile:carte-sans-aero.json`.
+- There were no `/api/ign/` requests at startup, and the only preview request was `map-preview?background=pdf`.
+- Opening AROME and returning to ROUTE kept the PDF dropdown.
+- An in-session switch to IGN, then AROME, then back to ROUTE stayed on IGN in both.
+- No console errors apart from the AROME public-catalogue refresh returning 503 (offline sandbox, unrelated).
+
+**Pre-existing, not changed here.** On `main` as well, switching IGN → PDF straight after startup, with no route loaded and the PDF view at its top-left corner, is refused with « Vue satellite conservée : son centre dépasse les limites de la page PDF. ». The dropdown stays consistent: it shows IGN and IGN is displayed.
+
 ## CODEX-100 — « Centrer sur la route » on the IGN satellite background (2026-11-28)
 
 **Problem.** With Fond = Satellite — IGN, « Centrer sur la route » only called `routeSatelliteMap.setView(routeGeographicCenter(), currentZoom)`:

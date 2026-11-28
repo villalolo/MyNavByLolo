@@ -36,7 +36,8 @@ let poiDisplayFilters = { globallyVisible: true, categoryVisibility: {} };
 let poiCorridorFilter = { enabled: false, corridorKm: 5 };
 let selectedPoiId = null;
 const poiMapReadiness = createPoiMapReadiness();
-let satelliteBackground = (() => { try { return localStorage.getItem("lolonavlog.map-background.v1") === "ign-satellite"; } catch { return false; } })();
+// CODEX-101: every session starts on « Carte aviation PDF »; the former stored background is no longer read or written.
+let satelliteBackground = false;
 
 import { parseCalibration, pdfToGeographic, degreesMinutesToDecimal, formatCoordinate,
     formatTrueBearing, updateWaypointGeography } from "./geography.mjs";
@@ -740,6 +741,8 @@ if (typeof installAromeView === "function") {
             return { x: wp.x, y: wp.y, lat: geo?.latitude ?? null, lon: geo?.longitude ?? null, extrapolated: geo?.extrapolated === true };
         }),
         ready: async () => { await mapLoadPromise; await initializePdfRendering(); },
+        // CODEX-101: the shared Fond selector always shows the background the app is displaying.
+        getBackgroundValue: () => backgroundSelectValue(),
         renderBaseMap: view => getTileRenderer().update({ ...view, layer: "arome" }),
         waitForBaseMap: () => tileRenderer?.waitForVisible() ?? Promise.resolve(),
         getMapContext: (mapId = PDF_URL, profileState = null) => {
@@ -1017,7 +1020,6 @@ function updateSatelliteVisibility() {
 // "Carte sans aéro" is the PDF with a saved filter profile; it is a PDF background, not a new map source.
 const BACKGROUND_PROFILE_PREFIX = "pdf-profile:";
 const DEFAULT_BACKGROUND_PROFILE = "carte-SIA.json";
-const BACKGROUND_STORAGE_KEY = "lolonavlog.map-background.v1";
 let activeBackgroundProfile = null;
 const backgroundProfileOf = value => typeof value === "string" && value.startsWith(BACKGROUND_PROFILE_PREFIX)
     ? value.slice(BACKGROUND_PROFILE_PREFIX.length) : null;
@@ -1033,15 +1035,12 @@ function selectBackgroundProfile(filename) {
     applyBackgroundProfile(filename ?? DEFAULT_BACKGROUND_PROFILE).catch(error => {
         activeBackgroundProfile = previous;
         if (!satelliteBackground) mapBackgroundSelect.value = pdfBackgroundValue();
-        try { localStorage.setItem(BACKGROUND_STORAGE_KEY, satelliteBackground ? "ign-satellite" : (previous ? BACKGROUND_PROFILE_PREFIX + previous : "pdf")); } catch { /* in-memory preference */ }
         status.textContent = `Filtre de fond indisponible : ${error.message}`;
     });
 }
-try {
-    const stored = backgroundProfileOf(localStorage.getItem(BACKGROUND_STORAGE_KEY));
-    if (stored && !satelliteBackground && [...mapBackgroundSelect.options].some(option => backgroundProfileOf(option.value) === stored)) selectBackgroundProfile(stored);
-} catch { /* in-memory preference */ }
 mapBackgroundSelect.value = backgroundSelectValue();
+// A page restored from the back/forward cache keeps the dropdown on the background actually displayed.
+window.addEventListener("pageshow", () => { mapBackgroundSelect.value = backgroundSelectValue(); });
 mapBackgroundSelect.addEventListener("change", () => {
     const nextSatelliteBackground = mapBackgroundSelect.value === "ign-satellite";
     const nextBackgroundProfile = backgroundProfileOf(mapBackgroundSelect.value);
@@ -1092,7 +1091,6 @@ mapBackgroundSelect.addEventListener("change", () => {
     }
     satelliteBackground = nextSatelliteBackground;
     if (!nextSatelliteBackground && nextBackgroundProfile !== activeBackgroundProfile) selectBackgroundProfile(nextBackgroundProfile);
-    try { localStorage.setItem(BACKGROUND_STORAGE_KEY, satelliteBackground ? "ign-satellite" : (activeBackgroundProfile ? BACKGROUND_PROFILE_PREFIX + activeBackgroundProfile : "pdf")); } catch { /* in-memory preference */ }
     updateSatelliteVisibility();
     if (transitionWarning) status.textContent = transitionWarning;
 });
