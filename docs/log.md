@@ -52,6 +52,14 @@
 2026-11-28 13:26 | AG2_affichage | START | Task R: +, − and 100 % zoom the printed map in IMPRIMER (branch feature/print-zoom from 55d525a) | -
 2026-11-28 13:28 | AG2_affichage | DECISION | Task R: IGN steps reuse the screen buttons' ±0.5 satellite level (100 % → level 13) so print and screen behave alike | nav-advisor
 2026-11-28 13:36 | AG2_affichage | DONE | Task R / CODEX-105: print zoom anchored on the printed view centre, one deferred refresh per burst, ROUTE returns to the printed view; IGN zooms the hidden view with the route-fitted status; 5 new tests, suite 792 tests 787 pass / 0 fail / 5 skip; preview PDF and IGN OK | nav-advisor review
+2026-11-28 13:38 | nav-advisor | START | Task S print outbound+return NavLog and maps | AG2_affichage
+2026-11-28 13:40 | AG2_affichage | START | Task S: « Imprimer l'aller et le retour » in IMPRIMER (branch feature/print-return from 83b510e) | -
 2026-11-28 13:45 | nav-advisor | START | Task T two-row toolbar | AG1
 2026-11-28 13:45 | AG1 | START | Task T: two-row top toolbar (map controls / flight info), --toolbar-height | -
+2026-11-28 13:55 | AG2_affichage | DECISION | Task S: return copies built through a guarded synchronous Route inverse switch (withPrintDirection), so the return NavLog is the app's own reverse computation; pairs keep the existing document order (IGN before profile maps) so an unticked box prints exactly as today | nav-advisor
 2026-11-28 14:12 | AG1 | DONE | Task T / CODEX-107: two-row toolbar, 85 px, workspace flex-fills; no JS height assumptions; suite 794/789/0 fail/5 skip (sequential); preview ROUTE/IGN/MÉTÉO/IMPRIMER/narrow/Quitter OK, no console errors | nav-advisor review
+2026-11-28 14:12 | AG2_affichage | DONE | Task S / CODEX-106: NavLog and each selected map print outbound then return; return NavLog/maps recomputed in reverse with ROUTE RETOUR, return Cm and timing; live state untouched; only the return copies rebuild on toggle; 14 new tests, suite 806 tests 801 pass / 0 fail / 5 skip; preview lfng-lfme and Bezier-Candi OK | nav-advisor review
+2026-11-28 14:25 | AG2_affichage | DONE | Task S follow-up: direction rule confirmed by the user; 3 tests for Route inverse on + box off (single return NavLog/map with ROUTE RETOUR); suite 809 tests 804 pass / 0 fail / 5 skip | nav-advisor review
+2026-11-28 14:40 | nav-advisor | DONE | Task S reviewed and approved (dad983e + cd3296d); base order kept with pairs in place | -
+2026-11-28 14:32 | nav-advisor | START | Task U merge print-return before GitHub push | AG1
+2026-11-28 14:40 | AG1 | DONE | Task U: merged feature/print-return into branch merge/print-return (docs conflicts kept both sides; main checkout not writable from this session); suite 811/806/0 fail/5 skip; preview toolbar + IMPRIMER aller/retour OK | nav-advisor

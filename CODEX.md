@@ -56,6 +56,96 @@ Existing toolbar tests (satellite-served, routes, app-shutdown) pass unchanged.
 - The Quitter dialog opens and cancels.
 - No console errors.
 
+## CODEX-106 — « Imprimer l'aller et le retour » in IMPRIMER (2026-11-28)
+
+**What it does.** A new IMPRIMER checkbox, « Imprimer l'aller et le retour » (`data-print-item="returnTrip"`), sits at the top of the selection list.
+- It is unchecked by default, kept for the session only, and never saved.
+- It is independent of « Prévoir le retour » (fuel plan) and of « Route inverse ».
+- When checked, the NavLog and every selected map print twice: outbound, then return.
+  - Outbound is always the stored order and return the reversed order, whatever « Route inverse » shows.
+  - Météo, Données appareil, NOTAM and Calculs print once.
+- Unchecked, printing is exactly as before, and still follows « Route inverse ».
+- With fewer than 2 waypoints the box is disabled and the hint « Au moins deux waypoints sont nécessaires pour imprimer le retour. » is shown. A box ticked earlier then adds nothing.
+
+**Order.** Each return copy follows its outbound copy, keeping the existing document order: NavLog, NavLog retour, (Météo, NOTAM, Appareil), Carte SIA, Carte SIA retour, Carte satellite IGN, IGN retour, each profile map and its retour, then Calculs. The preview label of a return copy ends with « — retour ».
+
+**Return NavLog.** It is the app's own « Route inverse » computation, unchanged:
+- reversed order;
+- RV/CV/CM/VS, ETE, passage and fuel recomputed by `calculateNavigation()`;
+- ATIS/METAR endpoints swapped, and endpoint radio taken from the new departure and arrival;
+- the « ROUTE RETOUR » banner.
+
+The fuel plan and the « Navigation : ALLER SIMPLE / ALLER-RETOUR » header do not depend on the direction.
+
+**Return maps.**
+- They keep the same framing:
+  - the captured PDF view for Carte SIA and profile maps;
+  - the route-fitted plan, whose bounding box is the same in both directions;
+  - the same IGN route-fitted view.
+- The route, the timing marks, the Cm labels and the title (« — ROUTE RETOUR ») are drawn in the return direction.
+- Timing marks use the return VS. The start follows the CODEX-015-FIX1 rule: a start at the outbound departure becomes the return departure; any other start keeps its UUID.
+- Each map's Marques de temps / POI / Cm options apply to both of its copies.
+
+**How (`js/app.js`).**
+- `withPrintDirection(reverse, build)` sets `reverseRoute.checked` and the timer start, runs `calculateNavigation()` and `build()`, then restores the checkbox and timer and recalculates. The restore runs even if `build()` throws.
+- `build()` is synchronous, so the page is never painted in the other direction. A test checks that no `await` sits inside a switch.
+- While `printDirectionDepth > 0`, `calculateNavigation()` skips everything outside the print document:
+  - NOTAM stale marking;
+  - AROME `routeChanged`;
+  - weather loading;
+  - the CALCULS render;
+  - `printComposer.invalidate()`.
+- No change event is fired and nothing is saved. `currentRouteDocument()`, and therefore the quit-dialog dirty check (CODEX-091), is unchanged.
+- The NavLog builder re-prepares the shared sheet in the live direction afterwards, for the in-app NavLog preview and native print.
+- The PDF and IGN builders wrap only the overlay, annotations and title in the switch. The asynchronous background render runs afterwards in the live direction.
+- `timerStartForDirection()` is shared with the « Route inverse » change handler.
+
+**How (`js/print-composer.mjs`).**
+- `orderedPrintDocuments(selection, profiles, { returnTrip, liveReverse })` pairs `navlog`, `map`, `satelliteMap` and `profile:*`. Each copy carries `baseKey`, `direction` and `reverse`.
+- Document keys are `navlog:return`, `map:return`, `satelliteMap:return` and `profile:<file>:return`.
+- Cache keys follow the actual direction. A copy built in the live direction keeps the plain key, so:
+  - with « Route inverse » off, ticking builds only the four return copies, and unticking rebuilds nothing;
+  - with it on, ticking builds only the stored-order copies (`:outbound`), and the return copies reuse the documents already built.
+- `isViewportMapDocument()` covers both copies, so a new map view (CODEX-102/105) rebuilds both copies of Carte SIA and profile maps only.
+- An annotation change rebuilds both copies of its map.
+- A deleted profile is removed once, with both copies.
+- `installPrintComposer({ getReturnTrip })` is given `{ available: waypoints.length >= 2, liveReverse }` by app.js.
+
+**Tests.**
+- `test/print-return-trip.test.js` (9 tests):
+  - unchecked order identical to today;
+  - exact paired order;
+  - only the return copies built on toggle, nothing rebuilt on untoggle;
+  - « Route inverse » live forces stored-order outbound and reuses the live documents;
+  - fewer than 2 waypoints;
+  - map-key and annotation rebuilds of both copies;
+  - deleted profile;
+  - HTML label, default and hint;
+  - app wiring, with no `await` inside a direction switch.
+- `test/routes.test.js` (4 tests, real navigation harness):
+  - the return NavLog sheet (rows, banner, totals, timing marks) equals the one produced by ticking « Route inverse », for a departure and an intermediate timer start, with swapped endpoints;
+  - no NOTAM, composer or AROME side effect;
+  - direction, timer, route document, waypoints, marks and totals restored;
+  - outbound with « Route inverse » live;
+  - restore after a throwing build.
+- `test/print-renderer-wiring.test.js` (1 test): a return Carte SIA gets the return timing marks and Cm and the ROUTE RETOUR title, and its PDF render runs in the live direction.
+
+**Direction rule (confirmed by the user).** « Aller » is always the route as drawn, printed first, then the return. To print the return only, tick « Route inverse » in ROUTE and leave the box unticked: the print then shows a single return NavLog and maps, with ROUTE RETOUR, as before. Three tests cover this case: the composer builds one copy per document in the live direction; the real NavLog builder prints the return sheet only; Carte SIA prints one ROUTE RETOUR map with the return marks and Cm.
+
+Full suite: 809 tests, 804 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001):
+- No route: the box is disabled with the hint.
+- lfng-lfme, NavLog + Carte SIA + Carte sans aéro + IGN with Cm, 1-minute timing marks:
+  - 8 documents in pairs.
+  - The return NavLog shows ROUTE RETOUR, LFME → LFNG, CM/RV 207°/208° … 232°/230°, total 21.2 NM 13:51 (outbound 18:42), and LFME's aerodrome radio on the first row.
+  - The return maps show Cm 207°/220°/232°/232° with the same framing. Timing t=5 is near Aubord and t=10 past Vidourle, counted from LFME; outbound t=5/10/15 is counted from LFNG.
+  - Unticking gave the 4 single documents in 0.6 s (cached).
+  - Back in ROUTE: Route inverse unticked, timer start LFNG, same cards, totals and zoom.
+- Bezier-Candi with « Route inverse » ticked: the outbound NavLog is LFMU → LFNG with no banner (31:14) and the return is LFNG → LFMU with the banner (27:23). The live view stayed reversed.
+- No failed request and no console error during the runs. The tab console still held 30 older 503s from earlier sessions.
+- The ATIS/METAR cells were empty in both directions because no weather snapshot was loaded (offline sandbox).
+
 ## CODEX-105 — +, − and 100 % zoom the printed map in IMPRIMER (2026-11-28)
 
 This supersedes the « +, − and 100 % in IMPRIMER (not changed) » note of CODEX-102.

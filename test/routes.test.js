@@ -1839,3 +1839,104 @@ test("aircraft lookup server failure leaves active route context intact", async 
     assert.equal(ui.centerSnapshots.length, 0);
     assert.match(ui.element("routeStorageStatus").textContent, /503/);
 });
+
+// CODEX-106: « Imprimer l'aller et le retour » computes the other direction with the app's own
+// « Route inverse » path, synchronously, and leaves the live state exactly as it was.
+function returnTripClient(start, liveReverse = false) {
+    const ui = returnRouteClient();
+    ui.element('timerInterval').value = '1';
+    ui.element('timerStart').value = start;
+    ui.element('timerStart').handlers.change();
+    if (liveReverse) toggleReturn(ui, true);
+    ui.sheet = () => ({
+        rows: ui.element('printWaypointRows').children.map(row => row.children.map(cell => cell.textContent)),
+        banner: ui.element('printReturnRoute').hidden,
+        distance: ui.element('totalDistance').textContent, time: ui.element('totalTime').textContent,
+        fuel: ui.element('totalFuel').textContent,
+        markers: JSON.stringify(vm.runInContext('timerMarkers', ui.context)),
+        timerStart: vm.runInContext('routeTimer.timerStartWaypointId', ui.context)
+    });
+    ui.live = () => ({ checked: ui.element('reverseRoute').checked, waypoints: JSON.stringify(ui.context.waypoints),
+        timer: vm.runInContext('JSON.stringify(routeTimer)', ui.context), timerStart: ui.element('timerStart').value,
+        route: vm.runInContext('JSON.stringify(currentRouteDocument())', ui.context),
+        effective: JSON.stringify(ui.context.getEffectiveWaypoints()), markers: JSON.stringify(vm.runInContext('timerMarkers', ui.context)),
+        totals: [ui.element('totalDistance').textContent, ui.element('totalTime').textContent, ui.element('totalFuel').textContent] });
+    ui.counters = { notam: 0, invalidate: 0, arome: 0 };
+    ui.context.markNotamRouteChanged = () => ui.counters.notam++;
+    ui.context.printComposer = { invalidate: () => ui.counters.invalidate++ };
+    ui.context.aromeController = { routeChanged: () => ui.counters.arome++ };
+    ui.context.captureSheet = ui.sheet;
+    return ui;
+}
+const printIn = (ui, reverse) => vm.runInContext(`withPrintDirection(${reverse}, () => { prepareNavigationSheet();
+    return { sheet: captureSheet(), checked: reverseRoute.checked, depth: printDirectionDepth }; })`, ui.context);
+
+for (const start of ['a', 'b']) {
+test(`CODEX-106 the return NavLog equals the Route inverse computation and the live state is untouched (timer start ${start})`, () => {
+    const reference = returnTripClient(start, true);
+    reference.context.prepareNavigationSheet();
+    const expected = reference.sheet();
+    assert.equal(expected.banner, false, 'ROUTE RETOUR banner');
+    assert.equal(expected.timerStart, start === 'a' ? 'c' : 'b', 'the departure timer follows the return departure');
+
+    const ui = returnTripClient(start);
+    ui.context.prepareNavigationSheet();
+    const liveSheet = ui.sheet(), live = ui.live();
+    Object.assign(ui.counters, { notam: 0, invalidate: 0, arome: 0 });
+    const inside = printIn(ui, true);
+    assert.deepEqual(inside.sheet, expected);
+    assert.equal(inside.checked, true);
+    assert.equal(inside.depth, 1);
+    assert.deepEqual(ui.counters, { notam: 0, invalidate: 0, arome: 0 }, 'no NOTAM, composer or AROME side effect');
+    assert.deepEqual(ui.live(), live, 'direction, timer, route document, waypoints, marks and totals restored');
+    assert.equal(vm.runInContext('printDirectionDepth', ui.context), 0);
+    ui.context.prepareNavigationSheet();
+    assert.deepEqual(ui.sheet(), liveSheet);
+    assert.notDeepEqual(expected.rows, liveSheet.rows);
+    assert.deepEqual(expected.rows.filter(row => row[2] === 'F').map(row => row[1]), ['C', 'B', 'A'], 'swapped endpoints');
+});
+}
+
+test('CODEX-106 with Route inverse shown, the outbound NavLog is the stored order and the live return view is kept', () => {
+    const reference = returnTripClient('a');
+    reference.context.prepareNavigationSheet();
+    const expected = reference.sheet();
+    const ui = returnTripClient('a', true);
+    const live = ui.live();
+    const inside = printIn(ui, false);
+    assert.deepEqual(inside.sheet, expected);
+    assert.equal(inside.sheet.banner, true);
+    assert.equal(inside.sheet.timerStart, 'a');
+    assert.deepEqual(ui.live(), live);
+    assert.equal(ui.element('timerStart').value, 'c');
+    assert.equal(vm.runInContext('withPrintDirection(true, () => printDirectionDepth)', ui.context), 0,
+        'the live direction runs build() directly');
+});
+
+test('CODEX-106 the live direction is restored when the print build throws', () => {
+    const ui = returnTripClient('a');
+    const live = ui.live();
+    assert.throws(() => vm.runInContext('withPrintDirection(true, () => { throw new Error("boom"); })', ui.context), /boom/);
+    assert.deepEqual(ui.live(), live);
+    assert.equal(vm.runInContext('printDirectionDepth', ui.context), 0);
+});
+
+test('CODEX-106 Route inverse on and box off: the real NavLog builder prints the return only, with ROUTE RETOUR', async () => {
+    const reference = returnTripClient('a', true);
+    reference.context.prepareNavigationSheet();
+    const expected = reference.sheet();
+    const ui = returnTripClient('a', true);
+    const source = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
+    const start = source.indexOf('async navlog(item = {})');
+    const builders = vm.runInContext(`({ ${source.slice(start, source.indexOf('weather() {', start))} })`,
+        Object.assign(ui.context, { ensureSiaLoaded: async () => {}, weatherPending: null }));
+    ui.element('navigationPrintSheet').cloneNode = function () { return this; };
+    const live = ui.live();
+    // Box off: the composer passes the item without a direction (orderedPrintDocuments, print-return-trip.test.js).
+    const node = await builders.navlog({ key: 'navlog' });
+    assert.equal(node, ui.element('navigationPrintSheet'), 'the builder returns the shared sheet clone');
+    assert.deepEqual(ui.sheet(), expected);
+    assert.equal(ui.sheet().banner, false, 'ROUTE RETOUR banner shown');
+    assert.deepEqual(ui.sheet().rows.filter(row => row[2] === 'F').map(row => row[1]), ['C', 'B', 'A']);
+    assert.deepEqual(ui.live(), live);
+});

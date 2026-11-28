@@ -9,6 +9,10 @@
 #printDocumentSelection .printMapAnnotations legend { color:var(--text-secondary); font-size:12px; font-weight:600; }
 #printDocumentSelection .printMapAnnotations label { margin:5px 0; font-size:13px; }
 #printDocumentSelection .printProfileChoice { margin-left:0; }
+#printDocumentSelection .printReturnTrip { margin:0 0 12px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); font-weight:600; }
+#printDocumentSelection .printReturnTrip:has(input:disabled) { opacity:0.55; cursor:not-allowed; }
+.printReturnTripHint { margin:-6px 0 12px 26px; color:var(--text-muted); font-size:12px; }
+.printReturnTripHint[hidden] { display:none; }
 #printFilterProfiles .printProfileOption { margin:9px 0 12px 24px; }
 #printFilterProfiles .printProfileOption > label { margin:0 0 6px; }
 #printFilterProfiles .printMapAnnotations { margin-left:26px; }

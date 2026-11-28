@@ -51,6 +51,7 @@ function buildAppMapBuilder(overrides = {}) {
         }),
         document:{ createElementNS:(_namespace,name) => ({ name, setAttribute(){}, appendChild(){}, append(){} }) },
         routeName:{value:'Test route'}, reverseRoute:{checked:false},
+        withPrintDirection:(_reverse, build) => build(),
         ...overrides.context
     };
     const functions = vm.runInNewContext(`${functionSource}\n({ensurePrintMapReady,buildComposedMap,buildComposedPdfMap})`, context,
@@ -184,4 +185,69 @@ test('Carte SIA prints even when no map context was captured on entering Imprime
     assert.deepEqual(result.errors, []);
     assert.equal(result.documents[0].node.source, 'aviation-pdf');
     assert.equal(state.calls, 1);
+});
+
+test('CODEX-106 a return map draws the reversed route, its timing marks and Cm, then renders after the live direction is back', async () => {
+    const normal = [{ id:'a', name:'A', x:10, y:10 }, { id:'b', name:'B', x:60, y:40 }];
+    const markers = { false:[{ x:20, y:16, elapsedMinutes:1 }], true:[{ x:50, y:34, elapsedMinutes:1 }] };
+    const seen = { timing:[], cm:[], titles:[], renderedReverse:[] };
+    const { context, functions } = buildAppMapBuilder({ context:{
+        getEffectiveWaypoints:() => context.reverseRoute.checked ? [...normal].reverse() : normal,
+        timerMarkers: markers.false,
+        withPrintDirection(reverse, build) {
+            const live = context.reverseRoute.checked;
+            if (reverse === live) return build();
+            context.reverseRoute.checked = reverse; context.timerMarkers = markers[reverse];
+            try { return build(); } finally { context.reverseRoute.checked = live; context.timerMarkers = markers[live]; }
+        },
+        appendPrintTimingMarks:(_overlay, { markers:printed, waypoints }) => seen.timing.push({ printed, names:waypoints.map(w => w.name) }),
+        appendMagneticCourseAnnotations:(_overlay, { waypoints }) => seen.cm.push(waypoints.map(w => w.name)),
+        renderVisibleMap: async () => { seen.renderedReverse.push(context.reverseRoute.checked);
+            return { width:300, height:200, toDataURL:() => 'data:image/png;base64,pdf' }; },
+        buildMapPrintDocument:(_canvas, _plan, title, _doc, { background }) => { seen.titles.push(title);
+            return { dataset:{ mapBackground:background }, source:background }; }
+    } });
+    const selection = new composer.PrintCompositionState();
+    selection.selection.clear();
+    for (const key of ['map', 'returnTrip', composer.printAnnotationKey('map', 'timing'), composer.printAnnotationKey('map', 'cm')])
+        selection.select(key, true);
+    const result = await selection.generate({ map:functions.buildComposedMap }, () => 'return-trip');
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.documents.map(document => document.key), ['map', 'map:return']);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.timing)), [{ printed:markers.false, names:['A','B'] },
+        { printed:markers.true, names:['B','A'] }], 'each copy uses the timing marks of its own direction');
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.cm)), [['A','B'], ['B','A']], 'Cm of the return legs');
+    assert.deepEqual(seen.titles, ['NAVIGATION — Test route', 'NAVIGATION — Test route — ROUTE RETOUR']);
+    assert.deepEqual(seen.renderedReverse, [false, false], 'the asynchronous render runs in the live direction');
+    assert.equal(context.reverseRoute.checked, false);
+});
+
+test('CODEX-106 Route inverse on and box off: one return map, titled ROUTE RETOUR, with the live return marks and Cm', async () => {
+    const normal = [{ id:'a', name:'A', x:10, y:10 }, { id:'b', name:'B', x:60, y:40 }];
+    const returnMarkers = [{ x:50, y:34, elapsedMinutes:1 }];
+    const seen = { timing:[], cm:[], titles:[] };
+    const { context, functions } = buildAppMapBuilder({ context:{
+        reverseRoute:{ checked:true },
+        getEffectiveWaypoints:() => context.reverseRoute.checked ? [...normal].reverse() : normal,
+        timerMarkers: returnMarkers,
+        withPrintDirection(reverse, build) {
+            assert.equal(reverse, true, 'no direction on the item: the live (return) direction is used');
+            return build();
+        },
+        appendPrintTimingMarks:(_overlay, { markers, waypoints }) => seen.timing.push({ markers, names:waypoints.map(w => w.name) }),
+        appendMagneticCourseAnnotations:(_overlay, { waypoints }) => seen.cm.push(waypoints.map(w => w.name)),
+        buildMapPrintDocument:(_canvas, _plan, title, _doc, { background }) => { seen.titles.push(title);
+            return { dataset:{ mapBackground:background }, source:background }; }
+    } });
+    const selection = new composer.PrintCompositionState();
+    selection.selection.clear();
+    for (const key of ['map', composer.printAnnotationKey('map', 'timing'), composer.printAnnotationKey('map', 'cm')])
+        selection.select(key, true);
+    const result = await selection.generate({ map:functions.buildComposedMap }, () => 'live-return',
+        { getReturnTrip:() => ({ available:true, liveReverse:true }) });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.documents.map(document => document.key), ['map']);
+    assert.deepEqual(seen.titles, ['NAVIGATION — Test route — ROUTE RETOUR']);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.timing)), [{ markers:returnMarkers, names:['B','A'] }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen.cm)), [['B','A']]);
 });

@@ -35,18 +35,46 @@ export function migrateLegacyPoiPrintSelection(selection, mapKeys = ["map", "sat
     return true;
 }
 
-export function orderedPrintDocuments(selection, profiles = []) {
+// CODEX-106: « Imprimer l'aller et le retour » prints these documents twice, outbound then return.
+export const PRINT_RETURN_TRIP = "returnTrip";
+export const RETURN_TRIP_MIN_WAYPOINTS = 2;
+export function isReturnTripDocument(key) {
+    return key === "navlog" || key === "map" || key === "satelliteMap" ||
+        (typeof key === "string" && key.startsWith("profile:"));
+}
+// The document a return (or forced-outbound) copy belongs to: "map:return" → "map".
+export function printBaseKey(key) {
+    return typeof key === "string" ? key.replace(/:(return|outbound)$/, "") : key;
+}
+// One cache entry per actual direction. Within one print context the live direction is fixed, so a
+// document built in the live direction keeps its plain key: ticking the box with Route inverse off
+// builds only the ":return" copies, and the outbound documents stay cached.
+function directedCacheKey(key, reverse, liveReverse) {
+    return reverse === liveReverse ? key : `${key}:${reverse ? "return" : "outbound"}`;
+}
+
+export function orderedPrintDocuments(selection, profiles = [], { returnTrip = selection.has(PRINT_RETURN_TRIP),
+    liveReverse = false } = {}) {
     const maps = profiles.map(profile => ({ key: `profile:${profile.filename}`,
         title: `Carte — ${profile.name}`, page: "map", background: "aviation-pdf", profile }));
     const all = [...PRINT_DOCUMENTS.slice(0, 6), ...maps, PRINT_DOCUMENTS[6]];
-    return all.filter(item => item.key === "calculations"
+    const selected = all.filter(item => item.key === "calculations"
         ? selection.has("calculations") || PRINT_CALCULATION_SECTIONS.some(key => selection.has(key))
         : selection.has(item.key));
+    if (!returnTrip) return selected;
+    // Outbound = normal stored order, return = reversed order, whatever « Route inverse » shows.
+    return selected.flatMap(item => !isReturnTripDocument(item.key) ? [item] : [
+        { ...item, baseKey: item.key, direction: "outbound", reverse: false,
+            cacheKey: directedCacheKey(item.key, false, liveReverse) },
+        { ...item, key: `${item.key}:return`, title: `${item.title} — retour`, baseKey: item.key,
+            direction: "return", reverse: true, cacheKey: directedCacheKey(item.key, true, liveReverse) }
+    ]);
 }
 
-// Documents whose PDF view follows the captured interactive map view (CODEX-102).
+// Documents whose PDF view follows the captured interactive map view (CODEX-102), both directions.
 export function isViewportMapDocument(key) {
-    return key === "map" || (typeof key === "string" && key.startsWith("profile:"));
+    const base = printBaseKey(key);
+    return base === "map" || (typeof base === "string" && base.startsWith("profile:"));
 }
 
 export function resolvePrintMapConfiguration(item, activeBackground) {
@@ -92,19 +120,21 @@ export class PrintCompositionState {
         this.mapContextKey = undefined;
         this.result = null;
     }
+    dropOwner(owner) {
+        for (const store of [this.cache, this.pending])
+            for (const key of [...store.keys()]) if (printBaseKey(key) === owner) store.delete(key);
+    }
     select(key, included) {
         if (key === "pois") {
             const owners = ["map", "satelliteMap", ...this.profiles.map(profile => `profile:${profile.filename}`)];
             for (const owner of owners) {
                 const annotationKey = printAnnotationKey(owner, "pois");
                 if (included) this.selection.add(annotationKey); else this.selection.delete(annotationKey);
-                this.cache.delete(owner); this.pending.delete(owner);
+                this.dropOwner(owner);
             }
         } else if (included) this.selection.add(key); else this.selection.delete(key);
         const owner = printAnnotationOwner(key);
-        if (owner) {
-            this.cache.delete(owner); this.pending.delete(owner);
-        }
+        if (owner) this.dropOwner(owner);
         this.version++;
         this.result = null;
     }
@@ -159,7 +189,7 @@ export class PrintCompositionState {
         this.result = null;
         return true;
     }
-    async generate(builders, getKey, { force = false, getMapKey = null } = {}) {
+    async generate(builders, getKey, { force = false, getMapKey = null, getReturnTrip = null } = {}) {
         this.invalidate(getKey());
         if (getMapKey) this.syncMapKey(getMapKey());
         const mapKey = this.mapContextKey;
@@ -171,32 +201,39 @@ export class PrintCompositionState {
         const key = this.contextKey;
         const selection = new Set(this.selection);
         const documents = [], errors = [], removed = [];
-        for (const item of orderedPrintDocuments(selection, this.profiles)) {
+        const trip = getReturnTrip?.() ?? { available: true, liveReverse: false };
+        const order = orderedPrintDocuments(selection, this.profiles, {
+            returnTrip: selection.has(PRINT_RETURN_TRIP) && trip.available !== false,
+            liveReverse: Boolean(trip.liveReverse) });
+        for (const item of order) {
             if (token !== this.version) return null;
+            const cacheKey = item.cacheKey ?? item.key;
             try {
-                let node = this.cache.get(item.key);
+                let node = this.cache.get(cacheKey);
                 if (!node) {
-                    const builder = item.profile ? builders.profile : builders[item.key];
-                    let pending = this.pending.get(item.key);
+                    const builder = item.profile ? builders.profile : builders[item.baseKey ?? item.key];
+                    let pending = this.pending.get(cacheKey);
                     if (!pending) {
                         pending = Promise.resolve().then(() => builder(item, selection));
-                        this.pending.set(item.key, pending);
+                        this.pending.set(cacheKey, pending);
                     }
                     let currentPending = false;
-                    try { node = await pending; currentPending = this.pending.get(item.key) === pending; }
-                    finally { if (this.pending.get(item.key) === pending) this.pending.delete(item.key); }
+                    try { node = await pending; currentPending = this.pending.get(cacheKey) === pending; }
+                    finally { if (this.pending.get(cacheKey) === pending) this.pending.delete(cacheKey); }
                     if (currentPending && key === this.contextKey && key === getKey() &&
-                        (!isViewportMapDocument(item.key) || mapKeyCurrent())) this.cache.set(item.key, node);
+                        (!isViewportMapDocument(item.key) || mapKeyCurrent())) this.cache.set(cacheKey, node);
                     if (token !== this.version || key !== getKey() || !mapKeyCurrent()) return null;
                 }
                 documents.push({ ...item, node });
             } catch (error) {
                 if (token !== this.version) return null;
                 if (item.profile && error.missingProfile) {
-                    this.selection.delete(item.key);
+                    const owner = item.baseKey ?? item.key;
+                    if (!this.selection.has(owner)) continue; // already removed through its outbound copy
+                    this.selection.delete(owner);
                     this.profiles = this.profiles.filter(p => p.filename !== item.profile.filename);
-                    this.cache.delete(item.key);
-                    removed.push(item.title);
+                    this.dropOwner(owner);
+                    removed.push(`Carte — ${item.profile.name}`);
                 } else errors.push({ ...item, message: error.message || String(error) });
             }
         }
@@ -363,7 +400,8 @@ export function buildNotamPrintDocument(doc, { evaluations = [], stale = false, 
     return section;
 }
 
-export function installPrintComposer({ doc = document, builders, getKey, getMapKey = null, listProfiles, getPrintTitle = () => APPLICATION_TITLE }) {
+export function installPrintComposer({ doc = document, builders, getKey, getMapKey = null, getReturnTrip = null,
+    listProfiles, getPrintTitle = () => APPLICATION_TITLE }) {
     const state = new PrintCompositionState();
     const choices = doc.getElementById("printDocumentSelection"), profileChoices = doc.getElementById("printFilterProfiles");
     const status = doc.getElementById("printCompositionStatus"), errors = doc.getElementById("printCompositionErrors");
@@ -380,6 +418,14 @@ export function installPrintComposer({ doc = document, builders, getKey, getMapK
         preview.replaceChildren(); nativeRoot.replaceChildren(); frame = null;
         preview.style.height = "";
         status.textContent = message;
+    }
+    function syncReturnTripAvailability() {
+        const input = choices.querySelector(`[data-print-item="${PRINT_RETURN_TRIP}"]`);
+        if (!input) return;
+        const available = getReturnTrip?.().available !== false;
+        input.disabled = !available;
+        const hint = doc.getElementById("printReturnTripHint");
+        if (hint) hint.hidden = available;
     }
     function syncAnnotationAvailability() {
         for (const group of choices.querySelectorAll("[data-print-annotations-for]")) {
@@ -411,6 +457,7 @@ export function installPrintComposer({ doc = document, builders, getKey, getMapK
         }
         for (const input of choices.querySelectorAll("[data-print-item]")) input.checked = state.selection.has(input.dataset.printItem);
         syncAnnotationAvailability();
+        syncReturnTripAvailability();
     }
     function fitPreview() {
         if (!frame) return;
@@ -439,7 +486,8 @@ export function installPrintComposer({ doc = document, builders, getKey, getMapK
                 if (result) state.reconcileProfiles(result.profiles.filter(profile => profile.filename !== SIA_PRINT_FILTER_FILENAME));
                 paintProfileChoices();
             }
-            const result = await state.generate(builders, getKey, { force, getMapKey });
+            syncReturnTripAvailability();
+            const result = await state.generate(builders, getKey, { force, getMapKey, getReturnTrip });
             if (localTask !== task) return;
             if (!result) { clearPreview("Les données ont changé. Actualisez l’aperçu."); return; }
             paintProfileChoices();
