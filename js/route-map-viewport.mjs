@@ -18,11 +18,12 @@ function validPdfCenter(transform, center, pageWidth, pageHeight) {
     const point = center && geographicToMap(transform, center.latitude, center.longitude);
     if (!point || point.x < 0 || point.y < 0 || point.x > pageWidth || point.y > pageHeight) return null;
     const roundTrip = pdfToGeographic(transform, point.x, point.y);
-    if (!roundTrip || roundTrip.extrapolated || Math.abs(roundTrip.latitude - center.latitude) > 1e-5 ||
+    if (!roundTrip || Math.abs(roundTrip.latitude - center.latitude) > 1e-5 ||
         Math.abs(roundTrip.longitude - center.longitude) > 1e-5) return null;
     return point;
 }
 
+// Informational only (CODEX-098): an extrapolated corner makes the view approximate, not invalid.
 function viewportCoverageIsCalibrated(transform, left, top, width, height, zoom) {
     return [[left, top], [left + width, top], [left, top + height], [left + width, top + height]]
         .every(([x, y]) => {
@@ -39,11 +40,12 @@ export function readPdfGeographicViewport({ transform, scrollLeft, scrollTop, wi
     if (pdfCenter.x < 0 || pdfCenter.y < 0 || pdfCenter.x > pageWidth || pdfCenter.y > pageHeight)
         return { ok: false, reason: "pdf-page-boundary" };
     const center = pdfToGeographic(transform, pdfCenter.x, pdfCenter.y);
-    if (!center || center.extrapolated) return { ok: false, reason: "outside-calibration" };
+    // CODEX-098: an extrapolated centre is valid; only an unavailable one is refused.
+    if (!center) return { ok: false, reason: "outside-calibration" };
     const meters = metersPerPdfUnit(transform, center.latitude);
     if (!meters) return { ok: false, reason: "invalid-calibration-scale" };
     return { ok: true, center: { latitude: center.latitude, longitude: center.longitude }, pdfCenter,
-        pdfZoom: zoom, metersPerPixel: meters / zoom,
+        pdfZoom: zoom, metersPerPixel: meters / zoom, centerExtrapolated: center.extrapolated === true,
         coverageCalibrated: viewportCoverageIsCalibrated(transform, scrollLeft, scrollTop, width, height, zoom) };
 }
 
@@ -61,7 +63,10 @@ export function fitPdfViewportToGeographicView({ transform, center, satelliteZoo
         width <= 0 || height <= 0 || pageWidth <= 0 || pageHeight <= 0 || minZoom <= 0 || maxZoom < minZoom)
         return { ok: false, reason: "invalid-viewport-dimensions" };
     const pdfCenter = validPdfCenter(transform, center, pageWidth, pageHeight);
-    if (!pdfCenter) return { ok: false, reason: "outside-calibration" };
+    if (!pdfCenter) {
+        const raw = center && geographicToMap(transform, center.latitude, center.longitude);
+        return { ok: false, reason: raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) ? "pdf-page-boundary" : "outside-calibration" };
+    }
     const meters = metersPerPdfUnit(transform, center.latitude);
     if (!meters) return { ok: false, reason: "invalid-calibration-scale" };
     const cos = Math.cos(center.latitude * Math.PI / 180);
@@ -72,11 +77,11 @@ export function fitPdfViewportToGeographicView({ transform, center, satelliteZoo
     const left = Math.max(0, Math.min(Math.max(0, mapWidth - width), pdfCenter.x * zoom - width / 2));
     const top = Math.max(0, Math.min(Math.max(0, mapHeight - height), pdfCenter.y * zoom - height / 2));
     const actualCenter = pdfToGeographic(transform, (left + width / 2) / zoom, (top + height / 2) / zoom);
-    if (!actualCenter || actualCenter.extrapolated ||
+    if (!actualCenter ||
         Math.abs(actualCenter.latitude - center.latitude) > 1e-5 ||
         Math.abs(actualCenter.longitude - center.longitude) > 1e-5)
         return { ok: false, reason: "pdf-page-boundary" };
-    return { ok: true, centerPdf: pdfCenter, zoom, left, top,
+    return { ok: true, centerPdf: pdfCenter, zoom, left, top, centerExtrapolated: actualCenter.extrapolated === true,
         metersPerPixel: meters / zoom,
         coverageCalibrated: viewportCoverageIsCalibrated(transform, left, top, width, height, zoom),
         scaleLimited: Math.abs(zoom - desiredZoom) > 1e-9 };

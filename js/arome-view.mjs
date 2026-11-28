@@ -22,7 +22,7 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
             if(satelliteMode&&satelliteMap)return satelliteMap.screenToGeo(point.x,point.y);
             if(!context?.transform||!Number.isFinite(zoom)||zoom<=0)return null;
             const coordinates=pdfToGeographic(context.transform,point.x/zoom,point.y/zoom);
-            return coordinates&&!coordinates.extrapolated?coordinates:null;
+            return coordinates||null;
         }}):{update(){}};
     let selectedPoiId=null;
     function refreshPoiOverlay() {
@@ -36,7 +36,7 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
         }
         const project=satelliteMode&&satelliteMap
             ? (lat,lon)=>satelliteMap?.geoToScreen(lat,lon)??null
-            : context?.transform ? (lat,lon)=>{const p=geographicToMap(context.transform,lat,lon);if(!p)return null;const round=pdfToGeographic(context.transform,p.x,p.y);return round&&!round.extrapolated&&Math.abs(round.latitude-lat)<.01&&Math.abs(round.longitude-lon)<.01?{x:p.x*zoom,y:p.y*zoom}:null;} : null;
+            : context?.transform ? (lat,lon)=>{const p=geographicToMap(context.transform,lat,lon);if(!p)return null;const round=pdfToGeographic(context.transform,p.x,p.y);return round&&Math.abs(round.latitude-lat)<.01&&Math.abs(round.longitude-lon)<.01?{x:p.x*zoom,y:p.y*zoom}:null;} : null;
         poiOverlay.update({pois,project,width:satelliteMode?viewport.clientWidth:context?.page.getViewport({scale:zoom}).width||0,
             height:satelliteMode?viewport.clientHeight:context?.page.getViewport({scale:zoom}).height||0,
             visible:filters.globallyVisible!==false,categoryVisibility:filters.categoryVisibility||{},selectedId:selectedPoiId});
@@ -99,7 +99,7 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
         if(satelliteMode&&satelliteMap) {
             const segments=[];let current=[];
             for(const point of getRoute()) {
-                const projected=point.extrapolated!==true&&Number.isFinite(point.lat)&&Number.isFinite(point.lon)
+                const projected=Number.isFinite(point.lat)&&Number.isFinite(point.lon)
                     ? satelliteMap.geoToScreen(point.lat,point.lon):null;
                 if(projected)current.push(projected);else if(current.length){segments.push(current);current=[];}
             }
@@ -200,7 +200,7 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
     function currentPdfGeographicView() {
         if(!context?.transform)return null;
         const point=pdfToGeographic(context.transform,(viewport.scrollLeft+viewport.clientWidth/2)/zoom,(viewport.scrollTop+viewport.clientHeight/2)/zoom);
-        if(!point||point.extrapolated)return null;
+        if(!point)return null;
         const meters=metersPerPdfUnit(point.latitude),cos=Math.cos(point.latitude*Math.PI/180);
         const geoZoom=meters>0?Math.log2(156543.03392*cos*zoom/meters):13;
         return {center:{latitude:point.latitude,longitude:point.longitude},zoom:Math.max(6,Math.min(19,geoZoom))};
@@ -230,7 +230,7 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
             if(previousView?.center) {
                 const point=geographicToMap(context.transform,previousView.center.latitude,previousView.center.longitude),meters=metersPerPdfUnit(previousView.center.latitude),cos=Math.cos(previousView.center.latitude*Math.PI/180);
                 const checked=point&&pdfToGeographic(context.transform,point.x,point.y);
-                if(point&&checked&&!checked.extrapolated&&meters>0) {
+                if(point&&checked&&meters>0) {
                     zoom=Math.max(.1,Math.min(5,meters*2**previousView.zoom/(156543.03392*cos)));
                     sizeMap();viewport.scrollLeft=point.x*zoom-viewport.clientWidth/2;viewport.scrollTop=point.y*zoom-viewport.clientHeight/2;recordScrollChange();
                 }
@@ -652,14 +652,14 @@ export function installAromeView({ getMapContext, getRoute, ready, renderBaseMap
         if(satelliteMode&&satelliteMap){satelliteMap.setView({latitude,longitude},satelliteMap.getView().zoom);return true;}
         if(!context?.transform)return false;
         const point=geographicToMap(context.transform,latitude,longitude),back=point&&pdfToGeographic(context.transform,point.x,point.y);
-        if(!point||!back||back.extrapolated||Math.abs(back.latitude-latitude)>.01||Math.abs(back.longitude-longitude)>.01)return false;
+        if(!point||!back||Math.abs(back.latitude-latitude)>.01||Math.abs(back.longitude-longitude)>.01)return false;
         viewport.scrollLeft=Math.max(0,point.x*zoom-viewport.clientWidth/2);viewport.scrollTop=Math.max(0,point.y*zoom-viewport.clientHeight/2);
         recordScrollChange();refreshPoiOverlay();return true;
     }
     function contextPosition(event) {
         if(!active)return {point:null,geographic:null,reason:'La carte AROME n\'est pas active.'};
         if(satelliteMode&&satelliteMap) return resolveSatelliteMapContext(event,{rect:el('aromeSatelliteMap').getBoundingClientRect(),
-            screenToGeo:(x,y)=>satelliteMap.screenToGeo(x,y),transform:context?.transform,geographicToMap});
+            screenToGeo:(x,y)=>satelliteMap.screenToGeo(x,y),transform:context?.transform,geographicToMap,pageSize:context?.page?.getViewport({scale:1})||null});
         if(!context?.transform)return {point:null,geographic:null,reason:'Position indisponible : calibration géographique absente.'};
         return resolvePdfMapContext(event,{rect:map.getBoundingClientRect(),zoom,transform:context.transform});
     }

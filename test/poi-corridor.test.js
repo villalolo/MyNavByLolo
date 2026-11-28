@@ -80,9 +80,12 @@ test("the default corridor width is 5 km everywhere; saved widths are kept as th
     assert.doesNotMatch(read("js/arome-view.mjs"), /corridorKm: 20\b/);
 });
 
-test("marker projection still rejects extrapolated positions (eligibility only changes)", () => {
+test("CODEX-098: marker projection draws extrapolated positions at their calibrated PDF point", () => {
     const { createPdfPoiProjection } = require("../js/poi-projection.mjs");
     const extrapolated = positions.find(position => position?.extrapolated);
-    const projection = createPdfPoiProjection({ transform, zoom: 1 });
-    assert.equal(projection(extrapolated.latitude, extrapolated.longitude), null);
+    const projection = createPdfPoiProjection({ transform, zoom: 2 });
+    const point = projection(extrapolated.latitude, extrapolated.longitude);
+    assert.ok(point && Number.isFinite(point.x) && Number.isFinite(point.y));
+    assert.equal(projection(NaN, 3), null, "invalid coordinates stay refused");
+    assert.equal(projection(95, 3), null);
 });

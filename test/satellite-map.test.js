@@ -26,7 +26,9 @@ test("existing Fond selector, PDF filter state, IGN refresh controls and geograp
     assert.match(html,/value="ign-satellite">Satellite — IGN/);
     assert.match(html,/id="ignRefreshVisible"[^>]*>Actualiser les images/);
     assert.match(app,/lolonavlog\.map-background\.v1/);
-    assert.match(app,/!geographic\.extrapolated/);
+    // CODEX-098: timer marks project extrapolated positions too; only unavailable ones are skipped.
+    assert.match(app,/if \(!geographic\) return null;/);
+    assert.doesNotMatch(app,/geographic\.extrapolated\) return null/);
     assert.match(arome,/satelliteMap\?\.screenToGeo\(sample\.screenX,sample\.screenY\)/);
     assert.match(arome,/WIND_BARB_SPACING_PX/);
     assert.match(arome,/lolonavlog\.arome\.pdf-filter-profile\.v1/);

@@ -26,6 +26,8 @@
 2026-11-28 11:44 | nav-advisor | START | Task J Google Maps context-menu item sent to AG2_affichage | AG2_affichage
 2026-11-28 11:44 | AG2_affichage | START | Task J: « Ouvrir dans Google Maps » context-menu item using the captured right-click WGS84 point | -
 2026-11-28 11:52 | AG2_affichage | DONE | Task J / CODEX-097: « Ouvrir dans Google Maps » under Copier GPS (same captured point), extrapolated positions accepted with « ≈ position extrapolée » hint; 7+2 tests, suite 752 pass / 0 fail; preview-pane checks OK | nav-advisor review
+2026-11-28 11:52 | AG2_affichage | START | Task K: extrapolated geographic positions valid everywhere (app.js, poi-projection, arome-view, route-map-viewport, print), based on main 320c16d + J | -
 2026-11-28 11:56 | nav-advisor | START | Task L Cm label value-only at leg midpoint | AG1
 2026-11-28 11:56 | AG1 | START | Task L: printed Cm label value only (99°), centred on the leg midpoint | -
+2026-11-28 12:02 | AG2_affichage | DONE | Task K / CODEX-098: extrapolated positions valid everywhere (POI PDF/print markers, IGN route+print, PDF↔IGN transfer, AROME, offline corridor, context menu); 5 tests updated, suite 757 pass / 0 fail; Bezier-Candi preview checks OK | nav-advisor review
 2026-11-28 12:10 | AG1 | DONE | Task L: printed Cm label value only (99°), centred on the leg midpoint; suite 753/748/0 fail/5 skip; Playwright SIA/sans-aero/IGN OK, no console errors | nav-advisor review

@@ -4,6 +4,55 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-098 — Extrapolated geographic positions are valid everywhere (2026-11-28)
+
+**User decision:** outside the calibrated area the position must be extrapolated, and there should be no place on the map without valid coordinates. An `extrapolated` result from `pdfToGeographic()` / `geographicToMap()` is therefore **valid everywhere**: it is approximate, not unavailable. A position is still unavailable when there is no transform, when it lies beyond the transform's existing 10° validity, or when its values are non-finite or out of range. The whole chart page is far inside 10°, so every point on the PDF page has coordinates.
+
+This **supersedes the extrapolation refusals** in CODEX-070, 071, 077, 081, 084, 087 and 095.
+
+**Unchanged:**
+- calibration maths, the affine transform and its 10° limit;
+- waypoint storage in scale-1 PDF coordinates;
+- the « Hors zone de contrôle — extrapolation » label on waypoint cards and the NavLog/CALCULS notes, which stay as information;
+- the CODEX-095 corridor message « distances approximatives ».
+
+**Sites changed (refusal → acceptance):**
+- `js/map-context-geo.mjs`, `js/map-interaction.mjs` (CODEX-097): context-menu GPS, Google Maps and POI accept extrapolated positions and show « ≈ position extrapolée (hors zone calibrée) ». The satellite waypoint point must be on the PDF page.
+- `js/poi-projection.mjs`: PDF POI markers keep the 1e-5 round-trip check but accept extrapolated positions. A POI created outside the calibration is now drawn on the PDF map, and on PDF print maps through `poiMarkersForPrint`.
+- `js/app.js`:
+  - PDF POI drag (`toGeographic`);
+  - `calibratedRoutePoints()` keeps the `extrapolated` flag. The whole route is therefore drawn on IGN satellite (ROUTE and print) and contributes to `routeGeographicCenter()`;
+  - « Centrer sur la carte » for a POI keeps its 0.01° round trip; the message is now « Ce repère ne peut pas être placé sur la carte ROUTE »;
+  - satellite initial view from the PDF centre;
+  - IGN offline corridor input; the message now covers truly unavailable positions only;
+  - satellite print timer marks;
+  - satellite print no longer requires a route « entièrement couverte par la calibration ».
+- `js/arome-view.mjs`: AROME POI drag, POI projection (0.01° round trip kept), satellite route segments, PDF→satellite view, satellite→PDF restore, `centerOnGeographic`, and the satellite context menu (`pageSize`).
+- `js/route-map-viewport.mjs` (CODEX-087):
+  - `readPdfGeographicViewport()` and `fitPdfViewportToGeographicView()` accept an extrapolated centre and report `centerExtrapolated`;
+  - `coverageCalibrated` (are all four corners inside the controls) stays as information;
+  - a satellite centre that maps outside the PDF page now gives `pdf-page-boundary`, and `outside-calibration` only means no PDF position at all;
+  - `js/app.js` no longer refuses the PDF↔IGN switch for an extrapolated view. It shows « Centre et échelle conservés · position approximative (vue extrapolée hors zone calibrée). »
+
+A `grep extrapolated` over `js/` now finds only these informational uses: the flags, the corridor message, the waypoint/worksheet/NavLog notes, and `viewportCoverageIsCalibrated()`.
+
+**Tests:** these tests now assert the new policy:
+- `test/poi-corridor.test.js`: PDF marker for an extrapolated position; invalid ones still refused;
+- `test/print-poi-pdf.test.js`: extrapolated POI drawn on the PDF print;
+- `test/route-map-viewport.test.js`: extrapolated centre round trip PDF→IGN→PDF; off-page centre → `pdf-page-boundary`; no transform → `outside-calibration`;
+- `test/poi-integration.test.js` and `test/satellite-map.test.js`: source wiring;
+- `test/map-context-geo.test.js` (CODEX-097).
+
+Tests for null, NaN and out-of-range points are kept. The full suite gives 757 pass, 0 fail.
+
+**Preview pane** (port 3001, this branch, main 320c16d + CODEX-097; `requestAnimationFrame` replaced in the hidden test page). Route Bezier-Candi, whose 4 waypoints are labelled extrapolation:
+- **Context menu.** A right-click west of Béziers enables Copier GPS, Google Maps (`https://www.google.com/maps/search/?api=1&query=43.347036%2C3.279609`) and « Ajouter un POI ici », with the hint.
+- **POI outside the calibration.** A POI created there through the menu is drawn on the PDF map.
+- **IGN satellite.** The PDF→IGN switch keeps the view, with the approximate status, and draws all 6 route points; « Centrer sur la route » fits LFMU→LFNG. IGN→PDF also keeps the view: LFMU stays at relative position 0.059/0.684 in IGN and 0.054/0.693 in PDF.
+- **Print.** IMPRIMER with « Carte satellite IGN » builds one `ign-satellite` document showing the whole route, with no error.
+- No console errors and no failed requests. The test POI was deleted afterwards (it lived in this checkout's own `nav/poi`).
+- AROME was covered by unit and source tests only, not visually.
+
 ## CODEX-097 — Open the right-clicked position in Google Maps (2026-11-28)
 
 The map context menu has **Ouvrir dans Google Maps** (`#mapOpenGoogleMaps`, `role="menuitem"`), directly under **Copier GPS**. It opens a new tab at the point under the right-click, for example to read road names.

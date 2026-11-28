@@ -36,7 +36,9 @@ test('AROME POI overlay updates are display-only and each PDF projection is cali
     assert.match(arome, /Math\.abs\(round\.latitude-lat\)<\.01/);
     assert.match(arome, /overlayHost\.append\(routeOverlay,poiOverlayRoot,overlay\)/);
     const app = read('js/app.js');
-    assert.match(app, /roundTrip\.extrapolated/);
+    // CODEX-098: centering keeps the round-trip tolerance but accepts extrapolated positions.
+    assert.match(app, /Math\.abs\(roundTrip\.latitude - poi\.latitude\) > 0\.01/);
+    assert.doesNotMatch(app, /roundTrip\.extrapolated/);
     // CODEX-095: ROUTE and AROME both apply the shared corridor eligibility helper.
     assert.match(app, /selectCorridorPois\(poiRecords, poiCorridorFilter/);
     assert.match(arome, /selectCorridorPois\(pois,/);

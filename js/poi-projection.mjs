@@ -3,8 +3,8 @@ import { pdfToGeographic } from "./geography.mjs";
 
 const wrapLongitude = value => ((value + 180) % 360 + 360) % 360 - 180;
 
-// Returns map-content CSS pixels for a page-sized POI layer. The calibrated inverse
-// must map the POI back inside the surveyed quadrilateral before it is displayed.
+// Returns map-content CSS pixels for a page-sized POI layer. The calibrated inverse must
+// round-trip to the same position; extrapolated positions are valid (CODEX-098).
 export function createPdfPoiProjection({ transform, zoom = 1, inverse = geographicToMap, forward = pdfToGeographic } = {}) {
     if (!transform || !Number.isFinite(zoom) || zoom <= 0) return () => null;
     return (latitude, longitude) => {
@@ -12,7 +12,7 @@ export function createPdfPoiProjection({ transform, zoom = 1, inverse = geograph
         const point = inverse(transform, latitude, longitude);
         if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
         const checked = forward(transform, point.x, point.y);
-        if (!checked || checked.extrapolated || Math.abs(checked.latitude - latitude) > 1e-5 ||
+        if (!checked || Math.abs(checked.latitude - latitude) > 1e-5 ||
             Math.abs(wrapLongitude(checked.longitude - longitude)) > 1e-5) return null;
         return { x: point.x * zoom, y: point.y * zoom };
     };

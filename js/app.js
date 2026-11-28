@@ -172,7 +172,7 @@ const routePoiOverlay = typeof createPoiOverlay === "function" ? createPoiOverla
     toGeographic: point => {
         if (!geographicTransform || !Number.isFinite(zoom) || zoom <= 0) return null;
         const coordinates = pdfToGeographic(geographicTransform, point.x / zoom, point.y / zoom);
-        return coordinates && !coordinates.extrapolated ? coordinates : null;
+        return coordinates || null;
     }, onMoveError: error => poiPanel?.setMapMessage(error.message)
 }) : null;
 const satellitePoiOverlay = typeof createPoiOverlay === "function" ? createPoiOverlay({
@@ -865,11 +865,11 @@ const saveCalibrationButton = document.getElementById("saveCalibration");
 function calibratedRoutePoints() {
     return getEffectiveWaypoints().map(waypoint => {
         const geographic = pdfToGeographic(geographicTransform, waypoint.x, waypoint.y);
-        return geographic && !geographic.extrapolated ? { ...waypoint, ...geographic } : null;
+        // CODEX-098: extrapolated route points are valid (approximate) and keep their flag.
+        return geographic ? { ...waypoint, ...geographic } : null;
     });
 }
-// CODEX-095: for the corridor filter only, extrapolated positions are accepted (approximate
-// distances, flagged). Marker projection keeps rejecting extrapolated positions.
+// CODEX-095: extrapolated route points give approximate corridor distances (flagged message).
 function poiRouteCoordinates() {
     const route = getEffectiveWaypoints();
     if (!route.length || !geographicTransform) return null;
@@ -918,9 +918,9 @@ async function centerPoiOnCurrentMap(poi) {
     if (!geographicTransform) throw new Error("Calibration géographique indisponible : impossible de centrer ce repère.");
     const point = geographicToMap(geographicTransform, poi.latitude, poi.longitude);
     const roundTrip = point && pdfToGeographic(geographicTransform, point.x, point.y);
-    if (!point || !roundTrip || roundTrip.extrapolated ||
+    if (!point || !roundTrip ||
         Math.abs(roundTrip.latitude - poi.latitude) > 0.01 || Math.abs(roundTrip.longitude - poi.longitude) > 0.01)
-        throw new Error("Ce repère est hors de la zone calibrée de la carte ROUTE.");
+        throw new Error("Ce repère ne peut pas être placé sur la carte ROUTE.");
     const left = Math.max(0, point.x * zoom - viewer.clientWidth / 2);
     const top = Math.max(0, point.y * zoom - viewer.clientHeight / 2);
     viewer.scrollTo({ left, top, behavior: "smooth" });
@@ -965,7 +965,7 @@ function ensureRouteSatelliteMap(initialView = null) {
     if (!initialView && geographicTransform && viewer.clientWidth && viewer.clientHeight) {
         const viewCenter = pdfToGeographic(geographicTransform, (viewer.scrollLeft + viewer.clientWidth / 2) / zoom,
             (viewer.scrollTop + viewer.clientHeight / 2) / zoom);
-        if (viewCenter && !viewCenter.extrapolated) center = viewCenter;
+        if (viewCenter) center = viewCenter;
     }
     routeSatelliteMap = createGeographicMap({ element: routeSatelliteHost, center, zoom: mapZoom,
         onViewChange: () => { drawSatelliteRoute(); renderRoutePoiOverlays(); }, onStatus: message => { ignCacheStatus.hidden = false; ignCacheStatus.textContent = message; } });
@@ -1056,7 +1056,7 @@ mapBackgroundSelect.addEventListener("change", () => {
                 pageWidth: pageAtScaleOne.width, pageHeight: pageAtScaleOne.height });
             if (!current.ok) {
                 mapBackgroundSelect.value = backgroundSelectValue();
-                status.textContent = "Impossible de conserver la vue : le centre PDF est hors de la calibration géographique.";
+                status.textContent = "Impossible de conserver la vue : position géographique indisponible pour le centre PDF.";
                 return;
             }
             const satelliteZoom = geographicZoomForPdfViewport(geographicTransform, current.center, current.pdfZoom);
@@ -1068,8 +1068,8 @@ mapBackgroundSelect.addEventListener("change", () => {
             const view = { center: current.center, zoom: satelliteZoom };
             if (routeSatelliteMap) routeSatelliteMap.setView(view.center, view.zoom);
             else ensureRouteSatelliteMap(view);
-            if (!current.coverageCalibrated)
-                transitionWarning = "Centre et échelle conservés; une partie de la vue PDF source dépassait la zone calibrée.";
+            if (current.centerExtrapolated || !current.coverageCalibrated)
+                transitionWarning = "Centre et échelle conservés · position approximative (vue extrapolée hors zone calibrée).";
         } else if (!nextSatelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
             const satelliteView = routeSatelliteMap.getView();
             const target = fitPdfViewportToGeographicView({ transform: geographicTransform,
@@ -1079,14 +1079,14 @@ mapBackgroundSelect.addEventListener("change", () => {
             if (!target.ok) {
                 mapBackgroundSelect.value = "ign-satellite";
                 status.textContent = target.reason === "outside-calibration"
-                    ? "Vue satellite conservée : son centre ne peut pas être représenté dans la calibration PDF."
+                    ? "Vue satellite conservée : son centre ne peut pas être converti en position PDF."
                     : "Vue satellite conservée : son centre dépasse les limites de la page PDF.";
                 return;
             }
             zoom = target.zoom;
             pendingRoutePdfViewport = { centerPdf: target.centerPdf,
-                warning: !target.coverageCalibrated
-                    ? "Centre et échelle conservés; une partie de la vue dépasse la zone calibrée de la carte PDF."
+                warning: target.centerExtrapolated || !target.coverageCalibrated
+                    ? "Centre et échelle conservés · position approximative (vue extrapolée hors zone calibrée)."
                     : transitionWarning };
         }
     }
@@ -1114,8 +1114,8 @@ function offlineInput(){
     if(min>max)throw new Error("Le zoom minimum doit être inférieur ou égal au zoom maximum.");
     if(!geographicTransform)throw new Error("Calibration géographique absente ou invalide. Impossible de couvrir la route entière.");
     const points=getEffectiveWaypoints();if(!points.length)throw new Error("Aucune route active à préparer.");
-    const route=points.map(point=>{const p=pdfToGeographic(geographicTransform,point.x,point.y);return p&&!p.extrapolated?{latitude:p.latitude,longitude:p.longitude}:null;});
-    if(route.some(p=>!p))throw new Error("Un ou plusieurs waypoints sont hors de la zone calibrée. Corrigez la calibration ou la route; aucun segment ne sera omis.");
+    const route=points.map(point=>{const p=pdfToGeographic(geographicTransform,point.x,point.y);return p?{latitude:p.latitude,longitude:p.longitude}:null;});
+    if(route.some(p=>!p))throw new Error("Position géographique indisponible pour un ou plusieurs waypoints. Vérifiez la calibration; aucun segment ne sera omis.");
     return {route,corridorKm,zooms:Array.from({length:max-min+1},(_,i)=>min+i)};
 }
 function formatBytes(bytes){if(bytes<1024)return `${bytes} o`;const units=["Kio","Mio","Gio"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return `${value.toLocaleString("fr-FR",{maximumFractionDigits:1})} ${units[index]}`;}
@@ -4064,7 +4064,7 @@ async function buildComposedSatelliteMap(item, selection = new Set()) {
     await ensurePrintMapReady();
     const route = calibratedRoutePoints();
     if (!route.length || route.some(point => !point))
-        throw new Error("La carte satellite nécessite une route entièrement couverte par la calibration géographique.");
+        throw new Error("La carte satellite nécessite une calibration géographique valide pour toute la route.");
     const width = Math.max(480, Math.min(1200, viewer.clientWidth || 960));
     const height = Math.max(360, Math.min(900, viewer.clientHeight || 640));
     const host = document.createElement("div");
@@ -4089,7 +4089,7 @@ async function buildComposedSatelliteMap(item, selection = new Set()) {
                 // that exact point through the active calibration to preserve alignment
                 // with the route over both the affine PDF and geographic renderers.
                 const geographic = pdfToGeographic(geographicTransform, marker.x, marker.y);
-                if (!geographic || geographic.extrapolated) return null;
+                if (!geographic) return null;
                 return satelliteMap.geoToScreen(geographic.latitude, geographic.longitude);
             }
         });

@@ -88,14 +88,23 @@ test('a later satellite pan and zoom are the source view restored into PDF', () 
     assert.ok(Math.abs(pdf.metersPerPixel - restored.metersPerPixel) / restored.metersPerPixel < 1e-8);
 });
 
-test('calibration boundary centers transfer reliably, while uncalibrated centers are rejected', () => {
+test('CODEX-098: extrapolated centers transfer as approximate views; off-page centers are refused', () => {
     const inside = fromPdfView({ centerX:665.6, centerY:950, width:240, height:200, zoom:1 });
     assert.equal(inside.ok, true);
     assert.equal(inside.coverageCalibrated, false, 'viewport overhang is reported independently of its calibrated center');
     const outside = fromPdfView({ centerX:300, centerY:300, width:200, height:150, zoom:1 });
-    assert.equal(outside.ok, false);
-    assert.equal(outside.reason, 'outside-calibration');
-    assert.equal(pdfTarget({ latitude:44.4, longitude:3.9 }, 13).reason, 'outside-calibration');
+    assert.equal(outside.ok, true);
+    assert.equal(outside.centerExtrapolated, true);
+    assert.equal(outside.coverageCalibrated, false);
+    const back = pdfTarget(outside.center, 13, 200, 150);
+    assert.equal(back.ok, true);
+    assert.equal(back.centerExtrapolated, true);
+    assert.ok(Math.abs(back.centerPdf.x - 300) < 1e-6 && Math.abs(back.centerPdf.y - 300) < 1e-6, 'round trip keeps the view');
+    assert.equal(inside.centerExtrapolated, false);
+    assert.equal(pdfTarget({ latitude:44.4, longitude:3.9 }, 13).ok, true);
+    assert.equal(pdfTarget({ latitude:46, longitude:3.9 }, 13).reason, 'pdf-page-boundary');
+    assert.equal(fitPdfViewportToGeographicView({ transform:null, center:{ latitude:43.6, longitude:3.9 }, satelliteZoom:13,
+        width:600, height:450, pageWidth, pageHeight }).reason, 'outside-calibration');
 });
 
 test('hidden or zero-sized viewport dimensions are rejected rather than replaced with defaults', () => {

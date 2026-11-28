@@ -61,11 +61,11 @@ test("the previous 0-origin culling reproduces the bug: POIs inside the crop wer
     assert.equal(printMarkers(onRoute, plan).length, onRoute.length);
 });
 
-test("extrapolated POI positions stay refused on PDF print maps", () => {
+test("CODEX-098: extrapolated POI positions are drawn on PDF print maps", () => {
     const plan = fitPdfRoutePrintPlan(route, 2863, 1871, 960, 640);
     const outsideCalibration = pdfToGeographic(transform, 200, 200);
     assert.equal(outsideCalibration.extrapolated, true, "fixture precondition");
-    assert.equal(printMarkers([poi("extrapolated", outsideCalibration)], { ...plan, left: 0, top: 0, width: 1e6, height: 1e6 }).length, 0);
+    assert.equal(printMarkers([poi("extrapolated", outsideCalibration)], { ...plan, left: 0, top: 0, width: 1e6, height: 1e6 }).length, 1);
 });
 
 test("visiblePoiMarkers keeps its 0-origin default for screen overlays", () => {
