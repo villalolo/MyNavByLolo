@@ -35,10 +35,35 @@ test('satellite context converts screen pixels through its geographic renderer a
     assert.ok(Math.abs(roundTrip.longitude - result.geographic.longitude) < 1e-10);
 });
 
-test('PDF and satellite context reject unavailable, extrapolated, and out-of-range coordinates', () => {
+test('CODEX-098: extrapolated PDF positions are valid, approximate and flagged', () => {
     const transform = calibration();
-    assert.equal(resolvePdfMapContext({ clientX: 800, clientY: 900 },
-        { rect: { left: 0, top: 0 }, zoom: 1, transform }).geographic, null);
+    const expected = pdfToGeographic(transform, 800, 900);
+    assert.equal(expected.extrapolated, true);
+    const result = resolvePdfMapContext({ clientX: 800, clientY: 900 }, { rect: { left: 0, top: 0 }, zoom: 1, transform });
+    assert.deepEqual(result.geographic, { latitude: expected.latitude, longitude: expected.longitude, extrapolated: true });
+    assert.deepEqual(result.point, { x: 800, y: 900 });
+    assert.equal(result.reason, undefined);
+    // Inside the controls: no flag.
+    assert.equal(resolvePdfMapContext({ clientX: 400, clientY: 900 },
+        { rect: { left: 0, top: 0 }, zoom: 1, transform }).geographic.extrapolated, undefined);
+});
+
+test('satellite waypoint point accepts an extrapolated round trip but must fall on the PDF page', () => {
+    const transform = calibration(), rect = { left: 0, top: 0 };
+    const outsideControls = { latitude: -0.1, longitude: 0.5 };   // PDF ≈ (800, 1320): off the controls
+    const onPage = resolveSatelliteMapContext({ clientX: 1, clientY: 1 }, { rect, transform, geographicToMap,
+        screenToGeo: () => outsideControls, pageSize: { width: 2863, height: 1871 } });
+    assert.deepEqual(onPage.geographic, outsideControls);
+    assert.ok(onPage.point && Number.isFinite(onPage.point.x));
+    const offPage = resolveSatelliteMapContext({ clientX: 1, clientY: 1 }, { rect, transform, geographicToMap,
+        screenToGeo: () => outsideControls, pageSize: { width: 700, height: 700 } });
+    assert.deepEqual(offPage.geographic, outsideControls, "GPS/Maps/POI stay available");
+    assert.equal(offPage.point, null);
+    assert.match(offPage.waypointReason, /hors de la carte PDF/);
+});
+
+test('PDF and satellite context reject unavailable and out-of-range coordinates', () => {
+    const transform = calibration();
     assert.match(resolvePdfMapContext({ clientX: 200, clientY: 600 },
         { rect: { left: 0, top: 0 }, zoom: 1, transform: null }).reason, /calibration/i);
     const invalid = resolveSatelliteMapContext({ clientX: 5, clientY: 5 }, {

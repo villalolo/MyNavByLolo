@@ -105,6 +105,7 @@ const body = async function () {
     await evaluate(`pdfFilterImages.click();pdfSubTextWarm.click()`);await idle();await verify(1);
     assert.equal(await evaluate(`mapCreatePOI.disabled`),true);
     assert.equal(await evaluate(`mapCopyGPS.disabled`),true);
+    assert.equal(await evaluate(`mapOpenGoogleMaps.disabled`),true);
     // Print composition receives only the existing navigation SVG, never the measurement sibling.
     assert.equal(await evaluate(`(async()=>{const {printOverlayCopy,visibleMapPrintPlan}=await import('/js/map-print.mjs');
         const clone=printOverlayCopy(waypointOverlay,visibleMapPrintPlan(viewer,mapContainer,1));

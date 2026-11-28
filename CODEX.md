@@ -4,6 +4,44 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-097 — Open the right-clicked position in Google Maps (2026-11-28)
+
+The map context menu has **Ouvrir dans Google Maps** (`#mapOpenGoogleMaps`, `role="menuitem"`), directly under **Copier GPS**. It opens a new tab at the point under the right-click, for example to read road names.
+
+- **Same point as Copier GPS (CODEX-081).** `installMapInteraction()` captures the WGS84 point when the menu opens, and the new item uses that captured `contextCoordinates`. Panning or zooming before the click does not move it.
+- **Viewers.** It works wherever Copier GPS works: ROUTE/CARTE PDF, ROUTE satellite, AROME PDF and AROME satellite.
+- **Availability.** It is enabled and disabled together with Copier GPS. It starts disabled in the HTML, with the same tooltip « Position géographique indisponible ».
+- **URL.** `googleMapsUrl(point)` (exported from `js/map-interaction.mjs`) returns Google's documented pin URL: `https://www.google.com/maps/search/?api=1&query=<lat>%2C<lon>`.
+  - Values have 6 decimals, a dot separator and no space; the comma is URL-encoded.
+  - It reuses the `formatGpsCoordinates()` validation and returns `null` for missing, non-finite or out-of-range values.
+- **Click.** The click closes the menu, then calls `openMaps(url)`, which defaults to `window.open(url, "_blank", "noopener,noreferrer")`.
+- **What is sent.** Only the coordinates go to Google; the route, waypoints, POIs and measurement are not touched. This is a user-initiated link and does not conflict with the « no Google tile layer » decision.
+
+**Extrapolated positions (user decision, applied with CODEX-098).** A right-click outside the calibrated quadrilateral is no longer refused.
+- `resolvePdfMapContext()` returns the extrapolated position with `extrapolated: true`. `installMapInteraction()` accepts it for Copier GPS, Google Maps and « Ajouter un POI ici ».
+- The menu status line then shows « ≈ position extrapolée (hors zone calibrée) » (`EXTRAPOLATED_POSITION_HINT`), and the actions stay enabled.
+- They are disabled only when there is no transform or the value is non-finite or out of range.
+- On the satellite viewers, the click position is exact WGS84. Its PDF point, used for « Créer un waypoint », now accepts an extrapolated round trip (still within 0.01°) but must fall on the PDF page (`pageSize`). Otherwise that single action is disabled with « Waypoint indisponible hors de la carte PDF ».
+
+**Tests:**
+- `test/map-google-maps.test.js` (7 tests):
+  - exact URLs, matching the Copier GPS numbers;
+  - `null` for invalid values;
+  - exactly one tab at the captured point after the map moves, then the menu closes and the route is unchanged;
+  - extrapolated → enabled with the hint;
+  - disabled and nothing opened for invalid points;
+  - an injected opener;
+  - HTML placement and `app.js` wiring.
+- `test/map-context-geo.test.js`: extrapolated PDF positions are valid and flagged; the satellite waypoint point is accepted on the page and refused off the page.
+
+The full suite gives 752 pass, 0 fail.
+
+**Preview pane** (port 3001, this branch; `window.open` and the clipboard were stubbed in the page):
+- Right-click at LFNG: the item sits under Copier GPS. Copier GPS gave `43.600270, 4.079143` and Google Maps opened `https://www.google.com/maps/search/?api=1&query=43.600270%2C4.079143` for the same point.
+- Right-click west of Béziers, outside the calibration: all actions were enabled, with the hint, and the URL was `...query=43.323119%2C3.236668`.
+- No console errors and no failed requests.
+- Because extrapolation covers the whole page, no point on the PDF page has unavailable coordinates. The disabled state is covered by the unit tests.
+
 ## CODEX-093 — Zoom and pan during startup; the startup JPEG retires (2026-11-28)
 
 **Problem.** CODEX-092 made the chart visible at once, which exposed dead controls. `changeZoom()` and the +, − and 100% handlers returned early while `rendering` was true. Wheel zoom queued its target behind `waitForRenderIdle()`. During the first detailed render (about 9–14 s) every zoom request was therefore dropped or delayed. Also, the JPEG stayed under the tiles for the whole session.

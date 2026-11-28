@@ -1,4 +1,5 @@
 export const MAP_DRAG_THRESHOLD = 4;
+export const EXTRAPOLATED_POSITION_HINT = "≈ position extrapolée (hors zone calibrée)";
 
 // The full logical map rectangle includes viewer scrolling, never a bitmap tile origin.
 export function mapPointToPdf(event, rect, zoom) {
@@ -10,6 +11,15 @@ export function formatGpsCoordinates(point) {
         Math.abs(point.latitude) > 90 || Math.abs(point.longitude) > 180)
         throw new RangeError("Coordonn\u00e9es GPS invalides.");
     return `${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`;
+}
+
+// Google's documented cross-platform Maps URL with a pin at the point (CODEX-097).
+// Only the coordinates are sent; invalid points give null.
+export const GOOGLE_MAPS_SEARCH_URL = "https://www.google.com/maps/search/?api=1&query=";
+export function googleMapsUrl(point) {
+    let text;
+    try { text = formatGpsCoordinates(point); } catch { return null; }
+    return GOOGLE_MAPS_SEARCH_URL + encodeURIComponent(text.replace(", ", ","));
 }
 
 async function legacyCopy(text, doc) {
@@ -48,7 +58,8 @@ export async function copyGpsCoordinates(point, { navigatorObject = globalThis.n
 export function installMapInteraction({ surface, viewer, menu, createButton, toPdf,
     enabled, waypointDrag, zoomWheel, createWaypoint, measurement = null, measureButton = null,
     poiButton = null, gpsButton = null, contextStatus = null, createPOI = () => {},
-    copyGPS = copyGpsCoordinates, contextTargets = [], resolveContext = null, host = window }) {
+    copyGPS = copyGpsCoordinates, contextTargets = [], resolveContext = null, host = window,
+    mapsButton = null, openMaps = url => host.open?.(url, "_blank", "noopener,noreferrer") }) {
     let pan = null, contextPoint = null, contextCoordinates = null;
     const targets = [{ element: surface, enabled,
         resolve: resolveContext || (event => ({ point: toPdf(event) })) }, ...contextTargets];
@@ -56,6 +67,7 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
         menu.hidden = true; contextPoint = null; contextCoordinates = null;
         if (poiButton) poiButton.disabled = true;
         if (gpsButton) gpsButton.disabled = true;
+        if (mapsButton) mapsButton.disabled = true;
         if (measureButton) measureButton.disabled = false;
         if (contextStatus) { contextStatus.textContent = ""; contextStatus.hidden = true; }
         if (createButton) { createButton.disabled = false; createButton.title = ""; }
@@ -70,9 +82,11 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
         contextPoint = resolved?.point && Number.isFinite(resolved.point.x) && Number.isFinite(resolved.point.y)
             ? { x: resolved.point.x, y: resolved.point.y } : null;
         const candidate = resolved?.geographic;
-        contextCoordinates = candidate && candidate.extrapolated !== true && Number.isFinite(candidate.latitude) &&
+        // CODEX-098: extrapolated positions are valid (approximate); the menu shows a hint.
+        contextCoordinates = candidate && Number.isFinite(candidate.latitude) &&
             Number.isFinite(candidate.longitude) && Math.abs(candidate.latitude) <= 90 && Math.abs(candidate.longitude) <= 180
             ? { latitude: candidate.latitude, longitude: candidate.longitude } : null;
+        const extrapolatedHint = contextCoordinates && candidate.extrapolated === true ? EXTRAPOLATED_POSITION_HINT : "";
         if (createButton) {
             createButton.disabled = !contextPoint;
             createButton.title = resolved?.waypointReason || "";
@@ -80,8 +94,10 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
         if (measureButton) measureButton.disabled = !contextPoint;
         if (poiButton) poiButton.disabled = !contextCoordinates;
         if (gpsButton) gpsButton.disabled = !contextCoordinates;
+        if (mapsButton) mapsButton.disabled = !contextCoordinates;
         if (contextStatus) {
-            contextStatus.textContent = contextCoordinates ? (resolved?.waypointReason || "") :
+            contextStatus.textContent = contextCoordinates
+                ? [extrapolatedHint, resolved?.waypointReason].filter(Boolean).join(" · ") :
                 (resolved?.reason || "Position indisponible : impossible de déterminer des coordonnées géographiques fiables.");
             contextStatus.hidden = !contextStatus.textContent;
         }
@@ -179,6 +195,12 @@ export function installMapInteraction({ surface, viewer, menu, createButton, toP
             }
             gpsButton.disabled = false;
         }
+    });
+    // Opens the point captured at the right-click (not the current pointer) in a new tab.
+    mapsButton?.addEventListener('click', () => {
+        const url = !mapsButton.disabled && contextCoordinates ? googleMapsUrl(contextCoordinates) : null;
+        dismiss();
+        if (url) openMaps(url);
     });
     host.addEventListener('pointerdown', event => { if (!menu.contains(event.target)) dismiss(); }, true);
     host.addEventListener('contextmenu', event => {

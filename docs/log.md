@@ -23,6 +23,9 @@
 2026-11-28 11:40 | nav-advisor | START | Task I print POI on PDF maps + Cm x3 sent to AG1 | AG1
 2026-11-28 11:40 | AG1 | START | Task I: POIs on PDF print maps (crop culling), Cm labels x3 | -
 2026-11-28 11:43 | AG1 | DONE | Task I: PDF print POIs fixed (crop-origin culling), Cm labels x3 (CM_LABEL_SCALE); suite 753/748/0 fail/5 skip; Playwright visual OK, no console errors | nav-advisor review
+2026-11-28 11:44 | nav-advisor | START | Task J Google Maps context-menu item sent to AG2_affichage | AG2_affichage
+2026-11-28 11:44 | AG2_affichage | START | Task J: « Ouvrir dans Google Maps » context-menu item using the captured right-click WGS84 point | -
+2026-11-28 11:52 | AG2_affichage | DONE | Task J / CODEX-097: « Ouvrir dans Google Maps » under Copier GPS (same captured point), extrapolated positions accepted with « ≈ position extrapolée » hint; 7+2 tests, suite 752 pass / 0 fail; preview-pane checks OK | nav-advisor review
 2026-11-28 11:56 | nav-advisor | START | Task L Cm label value-only at leg midpoint | AG1
 2026-11-28 11:56 | AG1 | START | Task L: printed Cm label value only (99°), centred on the leg midpoint | -
 2026-11-28 12:10 | AG1 | DONE | Task L: printed Cm label value only (99°), centred on the leg midpoint; suite 753/748/0 fail/5 skip; Playwright SIA/sans-aero/IGN OK, no console errors | nav-advisor review
