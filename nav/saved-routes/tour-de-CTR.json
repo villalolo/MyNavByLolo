@@ -6,8 +6,8 @@
   "page": 3,
   "speedKt": 80,
   "fuelConsumptionLph": 15,
-  "windDirectionTrueDeg": 280,
-  "windSpeedKt": 25,
+  "windDirectionTrueDeg": 15,
+  "windSpeedKt": 10,
   "magneticDeclinationDeg": 2.5,
   "timerIntervalMinutes": 1,
   "reverseRoute": false,
@@ -68,8 +68,8 @@
       "altitude": 1000,
       "altitudeReference": "QNH",
       "qnh": 1013.25,
-      "x": 900.75,
-      "y": 1104.5
+      "x": 901.4792292024014,
+      "y": 1104.5000000000002
     },
     {
       "id": "ccd42d53-ee53-45f4-80f6-087337c6587e",
