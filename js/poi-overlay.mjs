@@ -5,7 +5,10 @@ const validCoordinate = poi => Number.isFinite(poi?.latitude) && poi.latitude >=
     Number.isFinite(poi?.longitude) && poi.longitude >= -180 && poi.longitude <= 180;
 
 // Shared eligibility and projection path for screen overlays and map printing.
-export function visiblePoiMarkers({ pois = [], project, width = 0, height = 0,
+// The visible rectangle is [left, left + width) × [top, top + height) in the projection's own
+// coordinates. Screen overlays use the default 0 origin; PDF print plans pass their crop origin
+// because their overlay uses full-map coordinates (CODEX-096).
+export function visiblePoiMarkers({ pois = [], project, width = 0, height = 0, left = 0, top = 0,
     visible = true, categoryVisibility = {} } = {}) {
     if (!visible || typeof project !== "function") return [];
     const markers = [];
@@ -14,7 +17,7 @@ export function visiblePoiMarkers({ pois = [], project, width = 0, height = 0,
         let point;
         try { point = project(poi.latitude, poi.longitude); } catch { continue; }
         if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-            point.x < 0 || point.y < 0 || point.x >= width || point.y >= height) continue;
+            point.x < left || point.y < top || point.x >= left + width || point.y >= top + height) continue;
         markers.push({ poi, point });
     }
     return markers;

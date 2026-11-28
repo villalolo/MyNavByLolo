@@ -88,6 +88,40 @@ Tests: `test/map-startup-preview.test.js` (8 tests) covers:
 
 The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
 
+## CODEX-096 — Print POIs on PDF maps, Cm labels ×3 (2026-11-28)
+
+**POIs on PDF print maps.** In IMPRIMER, « POI » printed markers only on Carte satellite IGN. Carte SIA and every saved-profile map (for example Carte sans aéro) printed none.
+
+Root cause, confirmed:
+- The PDF print overlay works in **full-map coordinates**. The route and waypoints are drawn at `PDF × zoom`, and `printOverlayCopy()` sets the SVG `viewBox` origin to the plan's crop origin (`plan.left`, `plan.top`).
+- `poiMarkersForPrint("pdf", plan)` projects POIs into that same frame with `createPdfPoiProjection({ zoom: plan.zoom })`.
+- It then culled them with `visiblePoiMarkers({ width: plan.width, height: plan.height })`, which means 0..width × 0..height.
+- With a route-fitted or panned plan, the crop origin lies far beyond the crop size, so every in-crop POI was culled.
+- The IGN print uses screen coordinates of its own print-sized renderer (origin 0), which is why it worked.
+
+The fix:
+- `visiblePoiMarkers()` accepts an optional crop origin (`left`, `top`, default 0). Screen overlays and the IGN print are unchanged.
+- `poiMarkersForPrint()` passes `plan.left`/`plan.top` for PDF plans.
+- POIs outside the printed crop are still omitted. Positions are the same full-map coordinates as the printed route, so they align exactly.
+- The marker projection rules are unchanged, so extrapolated positions stay refused.
+- This applies to the SIA map and every saved-profile map, and to the live-viewport plan as well as the route-fitted plan.
+- Preview and final print share the same document.
+
+**Cm labels ×3.** `appendMagneticCourseAnnotations()` (`js/map-print.mjs`) prints the « Cm 245° » labels 3× larger on every map (PDF and IGN). The factor is the exported `CM_LABEL_SCALE = 3`. The previous values are kept in `CM_LABEL_BASE`: an 8 pt font (8 × 300/72 print px), an 8 px halo and a 42 px perpendicular offset. The halo and the offset from the leg scale by the same factor, so the label stays readable and clear of the route line. The existing print-scale compensation (`/ plan.scale`) is kept.
+
+**Tests:**
+- `test/print-poi-pdf.test.js` runs the real `poiMarkersForPrint()` source from app.js with the real calibration and a route-fitted plan from the saved lfng-lfme route, which has a non-zero crop origin. It checks:
+  - POIs on the waypoints are printed at exactly the printed waypoint positions;
+  - a calibrated POI outside the crop is omitted;
+  - the old 0-origin culling dropped them all (the regression);
+  - extrapolated positions are still refused;
+  - the screen default is unchanged.
+- `test/map-print.test.js` asserts the font, halo and offset are 3× the previous values, perpendicular to the leg, at any print scale.
+
+**Visual check** (Playwright with system Chrome; the hidden preview pane stalls before print readiness). The user's real 14 POIs and lfng-lfme route were served read-only, with the POI corridor off. The IGN tiles came from a scratch copy of the user's MBTiles cache.
+- In the composed preview, Carte SIA and Carte sans aéro now show the POIs at the same places as Carte satellite IGN. Cm labels are clearly larger on all three maps.
+- No console errors.
+
 ## CODEX-095 — POI corridor tolerant of extrapolated route points, 5 km default (2026-11-28)
 
 The reported symptom, « POI proches de la navigation » showing all POIs or none, had two causes. Both were reproduced read-only on the user's real routes and POIs.

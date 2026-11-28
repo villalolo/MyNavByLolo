@@ -113,10 +113,27 @@ test('magnetic course annotations reuse Cm, omit invalid legs, and keep physical
         assert.deepEqual(target.children.map(node=>node.textContent),['Cm 245°','Cm 012°']);
         assert.equal(target.children[0].attrs['data-print-cm-leg'],'0');
         assert.equal(target.children[1].attrs['data-print-cm-leg'],'3');
-        assert.ok(Math.abs(Number(target.children[0].attrs['font-size'])*scale-8*300/72)<1e-8);
-        assert.ok(Math.abs(Number(target.children[0].attrs.y)*scale-42)<1e-8);
+        // CODEX-096: 3× the previous 8 pt font, 8 px halo and 42 px offset, still print-scale compensated.
+        assert.ok(Math.abs(Number(target.children[0].attrs['font-size'])*scale-3*8*300/72)<1e-8);
+        assert.ok(Math.abs(Number(target.children[0].attrs['stroke-width'])*scale-3*8)<1e-8);
+        assert.ok(Math.abs(Number(target.children[0].attrs.y)*scale-3*42)<1e-8);
     }
     assert.equal(svg.children.length,0);
+});
+
+test('CODEX-096: Cm label size, halo and offset are exactly 3× the previous values', () => {
+    const { CM_LABEL_SCALE, CM_LABEL_BASE } = require('../js/map-print.mjs');
+    assert.equal(CM_LABEL_SCALE, 3);
+    assert.deepEqual({ ...CM_LABEL_BASE }, { fontSizePrintPx: 8*300/72, haloPrintPx: 8, offsetPrintPx: 42 });
+    const doc=fakeSvgDocument(), target=doc.create('svg'), scale=2.5;
+    // Vertical leg: the label sits to the side of the leg (perpendicular offset), not on the line.
+    appendMagneticCourseAnnotations(target,{waypoints:[{x:0,y:0,magneticHeading:90},{x:0,y:100}],
+        project:wp=>({x:wp.x,y:wp.y}),scale,doc});
+    const label=target.children[0].attrs;
+    assert.ok(Math.abs(Number(label['font-size'])-3*(8*300/72)/scale)<1e-9);
+    assert.ok(Math.abs(Number(label['stroke-width'])-3*8/scale)<1e-9);
+    assert.ok(Math.abs(Math.abs(Number(label.x))-3*42/scale)<1e-9, 'offset perpendicular to the leg');
+    assert.ok(Math.abs(Number(label.y)-50)<1e-9, 'centred on the leg midpoint');
 });
 
 test('generated print document records its actual renderer background', () => {

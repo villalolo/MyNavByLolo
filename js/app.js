@@ -4043,7 +4043,10 @@ function poiMarkersForPrint(kind, plan) {
     const project = kind === "satellite"
         ? (latitude, longitude) => routeSatelliteMap?.geoToScreen(latitude, longitude) ?? null
         : geographicTransform ? createPdfPoiProjection({ transform: geographicTransform, zoom: plan.zoom }) : null;
-    return visiblePoiMarkers({ pois: poisForCurrentRoute(), project, width: plan.width, height: plan.height,
+    // CODEX-096: PDF projections give full-map pixels (PDF × zoom), the same frame as the route and the
+    // print overlay's viewBox, so the visible crop starts at the plan origin, not at 0.
+    const crop = kind === "satellite" ? {} : { left: plan.left, top: plan.top };
+    return visiblePoiMarkers({ pois: poisForCurrentRoute(), project, width: plan.width, height: plan.height, ...crop,
         visible: poiDisplayFilters.globallyVisible, categoryVisibility: poiDisplayFilters.categoryVisibility });
 }
 

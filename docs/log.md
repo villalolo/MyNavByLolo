@@ -20,3 +20,6 @@
 2026-11-28 10:05 | nav-advisor | START | Task H POI corridor fix sent to AG1 | AG1
 2026-11-28 10:05 | AG1 | START | Task H: POI corridor tolerant of extrapolated route points, 5 km default, N/M count | -
 2026-11-28 10:16 | AG1 | DONE | Task H: corridor accepts extrapolated route points (approximate message), 5 km default, N/M count, readable status; no 2nd bug on inside routes; suite 0 fail | nav-advisor review
+2026-11-28 11:40 | nav-advisor | START | Task I print POI on PDF maps + Cm x3 sent to AG1 | AG1
+2026-11-28 11:40 | AG1 | START | Task I: POIs on PDF print maps (crop culling), Cm labels x3 | -
+2026-11-28 11:43 | AG1 | DONE | Task I: PDF print POIs fixed (crop-origin culling), Cm labels x3 (CM_LABEL_SCALE); suite 753/748/0 fail/5 skip; Playwright visual OK, no console errors | nav-advisor review

@@ -154,11 +154,18 @@ export function appendPrintTimingMarks(svg, { markers = [], waypoints = [], proj
     return svg;
 }
 
+// CODEX-096: Cm labels are printed 3× larger than the original 8 pt; the halo and the offset
+// from the leg scale with them so the label stays readable and clear of the route line.
+export const CM_LABEL_SCALE = 3;
+export const CM_LABEL_BASE = Object.freeze({ fontSizePrintPx: 8 * 300 / 72, haloPrintPx: 8, offsetPrintPx: 42 });
+
 export function appendMagneticCourseAnnotations(svg, { waypoints = [], project, scale = 1, doc = document } = {}) {
     const namespace = "http://www.w3.org/2000/svg";
     if (typeof project !== "function" || !Number.isFinite(scale) || scale <= 0) return svg;
-    const fontSize = (8 * 300 / 72) / scale;
-    const haloWidth = 8 / scale, offset = 42 / scale;
+    // Values are in printed pixels at MAP_PRINT_DPI, divided by the plan scale (print-scale compensation).
+    const fontSize = CM_LABEL_SCALE * CM_LABEL_BASE.fontSizePrintPx / scale;
+    const haloWidth = CM_LABEL_SCALE * CM_LABEL_BASE.haloPrintPx / scale;
+    const offset = CM_LABEL_SCALE * CM_LABEL_BASE.offsetPrintPx / scale;
     for (let index = 0; index < waypoints.length - 1; index++) {
         const from = waypoints[index], to = waypoints[index + 1], course = from.magneticHeading;
         if (!Number.isFinite(course) || course < 0 || course >= 360) continue;
