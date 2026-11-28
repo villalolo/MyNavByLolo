@@ -8,3 +8,6 @@
 2026-11-28 08:45 | map-startup | START | Startup map speed: show a 100% JPEG of the PDF chart while PDF.js tiles render | -
 2026-11-28 09:05 | map-startup | DECISION | Browser-generated JPEG, cached server-side in runtime/map-preview/ per startup background, invalidated by PDF size/mtime, page/scale and filter signature; hidden when live filter differs | -
 2026-11-28 09:22 | map-startup | DONE | CODEX-092 startup JPEG preview: chart visible 0.6 s vs 8.9 s, tiles unchanged; 8 new tests, suite 719 pass / 12 known drift; preview-pane checks OK (alignment, zoom/pan, filter, satellite, console) | nav-advisor review
+2026-11-28 09:44 | nav-advisor | START | Tasks E (test drift) + F (quick wins) sent to AG1 | AG1
+2026-11-28 09:44 | AG1 | START | Task E: fix 12 drifting tests (test files only) | -
+2026-11-28 09:46 | AG1 | DONE | Task E: test drift fixed (notam-cache clock, routes harness currentCalculationModel, sidebar regex); suite 725/720/0 fail/5 skip | nav-advisor review

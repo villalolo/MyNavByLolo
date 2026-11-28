@@ -393,6 +393,9 @@ function client(base, legacy = null) {
         ...navigationSheet, ...fuelPlan, ...windNavigation, ...waypointOrder, ...require("../js/route-time-markers.mjs"),
         ...require("../js/waypoint-altitude.mjs"),
         routeWeatherLocations: () => [], weatherSnapshot: null,
+        // app.js declares `let currentCalculationModel = null;` near its top, outside the slices this
+        // harness evaluates; prepareNavigationSheet() and calculateNavigation() read and assign it.
+        currentCalculationModel: null,
         document: { getElementById: element, querySelector: () => null, body: { classList: { add() {}, remove() {} } }, addEventListener() {},
             createElement: () => ({ textContent: "", children: [], appendChild(child) { this.children.push(child); } }) },
         Option: function(text, value, defaultSelected, selected) { return { textContent: text, value, selected }; },

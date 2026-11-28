@@ -88,7 +88,10 @@ test("POI domain transitions select the real POI panel without switching to ROUT
     assert.match(app, /setWeatherMode\(domain === "meteo"\)/);
     assert.match(app, /const documentActive = active \|\| notamActive \|\| worksheetActive \|\| printActive/);
     assert.match(app, /map\.hidden = documentActive;/);
-    assert.match(app, /const routeVisible = !mapContainer\.hidden && !\["meteo", "notam", "calculs", "imprimer"\]\.includes\(selectedSidebarDomain\)/);
+    // Route visibility depends only on the selected domain. It must not read mapContainer.hidden:
+    // satellite mode hides the PDF container while the route domain is still visible (6a04291).
+    assert.match(app, /const routeVisible = !\["meteo", "notam", "calculs", "imprimer"\]\.includes\(selectedSidebarDomain\)/);
+    assert.doesNotMatch(app, /routeVisible = !mapContainer\.hidden/);
     assert.doesNotMatch(app, /\["meteo", "notam", "calculs", "imprimer", "poi"\]/);
     assertSelected("route"); assertSelected("carte");
     assert.equal(activate("meteo"), "meteo"); assert.equal(weatherSubmode, "arome"); // POI → AROME

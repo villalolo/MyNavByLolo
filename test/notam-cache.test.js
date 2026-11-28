@@ -133,9 +133,12 @@ test("corrupt cache is preserved and replaced with a clean in-memory cache", () 
 
 test("cache persistence is atomic and stores no browser/session fields", () => {
     const root = temporaryRoot();
-    const cache = loadNotamCache({ root });
-    mergeNotams(cache, pibResult([notam("A0001/26")]), new Date("2026-10-04T12:00:00Z"));
-    saveNotamCache(cache, { root });
+    // One fixed test clock inside the fixture's validity (04–09 OCT 2026): saving with the real
+    // clock would purge the record once that date has passed and make the test date-sensitive.
+    const now = new Date("2026-10-04T12:00:00Z");
+    const cache = loadNotamCache({ root, now });
+    mergeNotams(cache, pibResult([notam("A0001/26")]), now);
+    saveNotamCache(cache, { root, now });
     const filename = cachePath(root);
     const stored = fs.readFileSync(filename, "utf8");
     assert.equal(JSON.parse(stored).records.length, 1);
