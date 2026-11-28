@@ -4,6 +4,45 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-105 — +, − and 100 % zoom the printed map in IMPRIMER (2026-11-28)
+
+This supersedes the « +, − and 100 % in IMPRIMER (not changed) » note of CODEX-102.
+
+**Before.** In IMPRIMER the buttons zoomed the hidden PDF map around the composer's scroll, and the preview did not change. On returning to ROUTE, the old scroll was restored at the new zoom: one + from 168 % to 210 % left lfng-lfme off screen.
+
+**Now** (`js/app.js`). Each button handler hands over to `zoomPrintMap("in" | "out" | "reset")` when the IMPRIMER domain is selected. Outside IMPRIMER nothing changes.
+
+**PDF interactive background:**
+- + and − use the existing `ZOOM_FACTOR` 1.25; 100 % sets zoom 1. The 50–500 % limits are unchanged.
+- The zoom is anchored on the centre of the captured print view (`printMapContext.plan`), at that plan's width and height, through the existing `zoomCenterPosition()`. The same PDF point stays at the centre; the scroll is clamped to the page.
+- It reuses the CODEX-102 path: `sizeMapForCurrentZoom()`, which also updates `#zoomIndicator`, and `drawOverlay()`.
+- `printMapContext` gets the new plan (same size, new left/top/zoom). `preservedMapScroll` gets the new scroll, so returning to ROUTE shows exactly the printed view. `#viewer` is never scrolled.
+- Bursts apply at once. A single `printComposer.refresh()` runs `PRINT_ZOOM_REFRESH_MS` (300 ms) after the last click.
+- Only Carte SIA and the saved-profile maps rebuild, through the CODEX-102 `printMapKey`. The map-key and version guards discard older builds, and the print button refreshes first if the key changed.
+
+**IGN interactive background:**
+- The printed maps are route-fitted, so they do not change and there is no refresh.
+- The buttons move the hidden satellite view like the screen buttons: ±0.5 level per click, and 100 % → level 13. `printMapContext.view` is updated, and the indicator shows « Zoom satellite : … ».
+- The status shows « En mode satellite, les cartes imprimées restent cadrées sur la route. ».
+- On returning to ROUTE, the CODEX-102 `update()` lays the view out at its real size.
+
+**Unchanged.** « Centrer sur la route » in IMPRIMER (CODEX-102) still works, and the buttons then act from the centred view. Calibration, navigation maths and print rendering are unchanged.
+
+**Tests.** `test/print-zoom.test.js` (5 tests) runs the real `zoomPrintMap` and `printMapKey` source:
+- PDF +: ×1.25, the centre PDF point kept within 1 unit, plan equal to `createMapPrintPlan` of the new scroll, `preservedMapScroll` equal to the plan origin, the composer not scrolled, one overlay redraw, and a 300 ms deferred refresh.
+- − and 100 %, the 500 % and 50 % limits (no change past the limit), and a clamp at the top-left page corner.
+- A burst of 3 clicks gives one refresh at 1.25³ × the zoom, and `PrintCompositionState` rebuilds only `map` and `profile:carte-sans-aero.json`.
+- IGN: `setView` 11.5 → 12 → 11.5 → 13, the PDF zoom untouched, no timer or refresh, map key unchanged, and the status and indicator text.
+- Wiring of the three handlers.
+
+Full suite: 792 tests, 787 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001, lfng-lfme, Carte SIA and Carte sans aéro selected):
+- Centrer gave 168 %. Two + clicks gave 263 %, with both previews zoomed in around CTR Garon, the centre. Three − clicks gave 134 %, zoomed out around the same centre. 100 % gave 100 %.
+- Back in ROUTE the map is at 100 %, with LFNG at 0.254/0.732 and LFME at 0.750/0.268 of the view, the same framing as the last preview.
+- IGN: in IMPRIMER, two + clicks gave the route-fitted status and an unchanged printed image. Back in ROUTE the satellite view was zoomed in by one level around the same centre.
+- No failed requests on the tested page.
+
 ## CODEX-104 — PDF → IGN switch accepts a viewport centre beyond the page (2026-11-28)
 
 This is the PDF → IGN counterpart of CODEX-103 and removes the last `pdf-page-boundary` refusal.

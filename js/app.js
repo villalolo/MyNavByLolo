@@ -1734,6 +1734,7 @@ document
         "click",
         async () => {
 
+            if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "imprimer") { zoomPrintMap("in"); return; }
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(.5); return; }
 
 
@@ -1753,6 +1754,7 @@ document
         "click",
         async () => {
 
+            if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "imprimer") { zoomPrintMap("out"); return; }
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(-.5); return; }
 
 
@@ -1772,6 +1774,7 @@ document
         "click",
         async () => {
 
+            if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "imprimer") { zoomPrintMap("reset"); return; }
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
                 routeSatelliteMap.setView(routeSatelliteMap.getView().center, 13); return;
             }
@@ -1855,6 +1858,52 @@ async function centerPrintRouteViewport() {
         ? "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges."
         : "Carte centrée sur la route.";
     printComposer?.refresh();
+}
+
+// CODEX-105: in IMPRIMER, +, − and 100 % zoom the view of the printed "current viewport" maps.
+// PDF: the zoom is anchored on the centre of the captured print view, at the size the map has when
+// visible; the new plan becomes printMapContext and the scroll restored on leaving IMPRIMER (#viewer,
+// which scrolls the composer here, is never touched). Bursts apply at once and the preview refreshes
+// once, PRINT_ZOOM_REFRESH_MS after the last click; the map key and version guards discard older builds.
+// IGN: printed maps are route-fitted, so only the hidden satellite view changes, like the screen buttons.
+const PRINT_ZOOM_REFRESH_MS = 300;
+let printZoomRefreshTimer = null;
+function schedulePrintZoomRefresh() {
+    clearTimeout(printZoomRefreshTimer);
+    printZoomRefreshTimer = setTimeout(() => { printZoomRefreshTimer = null; printComposer?.refresh(); }, PRINT_ZOOM_REFRESH_MS);
+}
+function zoomPrintMap(action) {
+    if (satelliteBackground && routeSatelliteMap) {
+        const view = routeSatelliteMap.getView();
+        routeSatelliteMap.setView(view.center, action === "reset" ? 13 : view.zoom + (action === "in" ? 0.5 : -0.5));
+        if (printMapContext?.kind === "satellite") printMapContext = { ...printMapContext, view: routeSatelliteMap.getView() };
+        zoomIndicator.textContent = `Zoom satellite : ${routeSatelliteMap.getView().zoom.toFixed(1)}`;
+        status.textContent = "En mode satellite, les cartes imprimées restent cadrées sur la route.";
+        return;
+    }
+    const base = mapBaseSize();
+    if (!pdfPage || !base) return;
+    const oldZoom = zoom;
+    const newZoom = action === "in" ? Math.min(MAX_ZOOM, zoom * ZOOM_FACTOR)
+        : action === "out" ? Math.max(MIN_ZOOM, zoom / ZOOM_FACTOR) : 1;
+    if (newZoom === oldZoom) return;
+    const context = printMapContext?.kind === "pdf" ? printMapContext : null;
+    const width = context ? context.plan.width : viewer.clientWidth;
+    const height = context ? context.plan.height : viewer.clientHeight;
+    const scroll = preservedMapScroll ?? (context ? { left: context.plan.left, top: context.plan.top } : { left: 0, top: 0 });
+    // The captured plan's origin relative to the map scroll (normally 0), kept for the new plan (as CODEX-102).
+    const offset = context && preservedMapScroll
+        ? { left: context.plan.left - preservedMapScroll.left, top: context.plan.top - preservedMapScroll.top } : { left: 0, top: 0 };
+    const target = zoomCenterPosition({ scrollLeft: scroll.left, scrollTop: scroll.top, clientWidth: width, clientHeight: height,
+        oldZoom, newZoom, mapWidth: Math.floor(base.width * newZoom), mapHeight: Math.floor(base.height * newZoom) });
+    if (!target) return;
+    zoom = newZoom;
+    sizeMapForCurrentZoom(base);
+    drawOverlay();
+    preservedMapScroll = { left: target.left, top: target.top };
+    printMapContext = { kind: "pdf", plan: createMapPrintPlan({ width, height,
+        left: target.left + offset.left, top: target.top + offset.top, zoom }) };
+    schedulePrintZoomRefresh();
 }
 
 async function centerRouteViewport({ waitForMap = false } = {}) {

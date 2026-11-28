@@ -48,3 +48,7 @@
 2026-11-28 13:15 | AG2_affichage | DONE | Task P / CODEX-103: IGN → PDF never refused for a page edge; 3 new tests + 1 updated, suite 785 tests 780 pass / 0 fail / 5 skip; preview startup case and far-off pan OK | nav-advisor review
 2026-11-28 13:18 | AG2_affichage | START | Task Q: PDF → IGN uses the actual viewport centre beyond the page (branch fix/pdf-to-ign-edge from 8eab0e1) | -
 2026-11-28 13:24 | AG2_affichage | DONE | Task Q / CODEX-104: readPdfGeographicViewport no longer refuses an off-page centre; « adjusted » now means the visible centre moved by more than a quarter of the viewport; 2 new tests, suite 787 tests 782 pass / 0 fail / 5 skip; preview 50 % in a 3600×2400 window PDF → IGN → PDF OK | nav-advisor review
+2026-11-28 13:25 | nav-advisor | START | Task R +/−/100% zoom the printed map in IMPRIMER | AG2_affichage
+2026-11-28 13:26 | AG2_affichage | START | Task R: +, − and 100 % zoom the printed map in IMPRIMER (branch feature/print-zoom from 55d525a) | -
+2026-11-28 13:28 | AG2_affichage | DECISION | Task R: IGN steps reuse the screen buttons' ±0.5 satellite level (100 % → level 13) so print and screen behave alike | nav-advisor
+2026-11-28 13:36 | AG2_affichage | DONE | Task R / CODEX-105: print zoom anchored on the printed view centre, one deferred refresh per burst, ROUTE returns to the printed view; IGN zooms the hidden view with the route-fitted status; 5 new tests, suite 792 tests 787 pass / 0 fail / 5 skip; preview PDF and IGN OK | nav-advisor review
