@@ -151,13 +151,52 @@ function decodeConditions(tokens) {
     return out;
 }
 
+// French labels for trend/change groups (raw messages are never modified).
+const TREND_LABELS = { TEMPO: "Temporairement", BECMG: "Devenant" };
+const NOSIG_TEXT = "Pas de changement significatif";
+
+// METAR trend time groups: FMhhmm / TLhhmm / AThhmm.
+function metarTrendTime(token) {
+    const m = token.match(/^(FM|TL|AT)(\d{2})(\d{2})$/);
+    if (!m || Number(m[2]) > 24 || Number(m[3]) > 59) return null;
+    const time = `${m[2]}:${m[3]} UTC`;
+    return { FM: `À partir de ${time}.`, TL: `Jusqu'à ${time}.`, AT: `À ${time}.` }[m[1]];
+}
+
+// Decodes a METAR trend (tokens from NOSIG/TEMPO/BECMG up to, not including, RMK).
+function decodeMetarTrend(tokens) {
+    const lines = [];
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token === "NOSIG") { lines.push(`Tendance : ${NOSIG_TEXT}.`); continue; }
+        if (TREND_LABELS[token]) {
+            const end = tokens.findIndex((next, index) => index > i && (next === "NOSIG" || TREND_LABELS[next]));
+            const group = tokens.slice(i + 1, end === -1 ? tokens.length : end);
+            lines.push(`Tendance — ${TREND_LABELS[token]} :`);
+            const times = [], conditions = [];
+            for (const item of group) { const time = metarTrendTime(item); if (time) times.push(time); else conditions.push(item); }
+            lines.push(...times.map(line => `• ${line}`), ...decodeConditions(conditions).map(line => `• ${line}`));
+            i = end === -1 ? tokens.length : end - 1;
+        }
+    }
+    return lines;
+}
+
 export function decodeMetar(raw) {
     const tokens = String(raw ?? "").trim().split(/\s+/).filter(Boolean), lines = [];
     const station = tokens.find(t => /^[A-Z]{4}$/.test(t));
     if (station) lines.push(`Station : ${station}.`);
     const time = tokens.find(t => /^\d{6}Z$/.test(t));
     if (time) lines.push(`Observation : ${time.slice(0,2)} à ${time.slice(2,4)}:${time.slice(4,6)} UTC.`);
-    lines.push(...decodeConditions(tokens.filter(token => token !== station)));
+    // The observation ends at the first trend marker; the trend runs until RMK. Remarks keep
+    // their previous handling with the observation groups, so trend groups are never mixed in.
+    const remarksStart = tokens.indexOf("RMK");
+    const beforeRemarks = remarksStart === -1 ? tokens : tokens.slice(0, remarksStart);
+    const trendStart = beforeRemarks.findIndex(token => token === "NOSIG" || TREND_LABELS[token]);
+    const trendEnd = remarksStart === -1 ? tokens.length : remarksStart;
+    const observation = trendStart === -1 ? tokens : [...tokens.slice(0, trendStart), ...tokens.slice(trendEnd)];
+    lines.push(...decodeConditions(observation.filter(token => token !== station)));
+    if (trendStart !== -1) lines.push(...decodeMetarTrend(tokens.slice(trendStart, trendEnd)));
     return lines.length ? lines.join("\n") : "Aucun groupe reconnu; consulter le message brut.";
 }
 
@@ -205,7 +244,16 @@ export function decodeTaf(raw) {
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
         const marker = token.match(/^(TEMPO|BECMG|PROB(\d{2})|FM(\d{6}))$/);
-        if (marker) { group = marker[1].startsWith("FM") ? `À partir du jour ${marker[3].slice(0,2)} à ${marker[3].slice(2,4)}:${marker[3].slice(4,6)} UTC` : marker[2] ? `Probabilité ${marker[2]} %` : marker[1]; lines.push(`${group} :`); continue; }
+        if (marker) {
+            if (marker[3]) group = `À partir du jour ${marker[3].slice(0,2)} à ${marker[3].slice(2,4)}:${marker[3].slice(4,6)} UTC`;
+            else if (marker[2]) {
+                group = `Probabilité ${marker[2]} %`;
+                // "PROB30 TEMPO" is one change group: « Probabilité 30 % — Temporairement ».
+                if (TREND_LABELS[tokens[i + 1]]) group += ` — ${TREND_LABELS[tokens[++i]]}`;
+            } else group = TREND_LABELS[marker[1]];
+            lines.push(`${group} :`);
+            continue;
+        }
         const period = token.match(/^(\d{2})(\d{2})\/(\d{2})(\d{2})$/);
         if (period && token !== validity) { lines.push(`• Période : jour ${period[1]} ${period[2]} UTC au jour ${period[3]} ${period[4]} UTC.`); continue; }
         if (/^\d{4}\/\d{4}$/.test(token) || /^(TAF|AMD|COR)$/.test(token) || token === station || /^\d{6}Z$/.test(token)) continue;

@@ -168,8 +168,46 @@ test("METAR retains unsupported groups as undecoded and never guesses", () => {
 
 test("TAF decoder describes validity and change groups", () => {
     const decoded = decodeTaf("TAF LFMT 031100Z 0312/0412 24012KT 9999 SCT030 TEMPO 0314/0318 4000 SHRA BECMG 0320/0322 18005KT PROB30 TEMPO 0401/0405 3000 BR");
-    for (const phrase of ["Station prévue : LFMT", "Validité :", "Conditions prévues", "TEMPO :", "Période : jour 03 14 UTC", "BECMG :", "Probabilité 30 %", "240°", "averses"])
+    for (const phrase of ["Station prévue : LFMT", "Validité :", "Conditions prévues", "Temporairement :", "Période : jour 03 14 UTC", "Devenant :", "Probabilité 30 % — Temporairement :", "240°", "averses"])
         assert.ok(decoded.includes(phrase), phrase);
+    assert.doesNotMatch(decoded, /^(TEMPO|BECMG) :$/m, "raw change-group codes are no longer used as labels");
+});
+
+test("TAF change groups use French labels; PROB alone and FM keep their wording", () => {
+    const raw = "TAF LFMT 031100Z 0312/0412 24012KT 9999 PROB40 0314/0316 4000 TSRA FM031800 20005KT CAVOK TEMPO 0320/0322 BKN008";
+    const decoded = decodeTaf(raw);
+    assert.match(decoded, /^Probabilité 40 % :$/m);
+    assert.match(decoded, /^À partir du jour 03 à 18:00 UTC :$/m);
+    assert.match(decoded, /^Temporairement :$/m);
+    assert.equal(raw, "TAF LFMT 031100Z 0312/0412 24012KT 9999 PROB40 0314/0316 4000 TSRA FM031800 20005KT CAVOK TEMPO 0320/0322 BKN008");
+});
+
+test("METAR trends are decoded separately from the observation", () => {
+    const nosig = decodeMetar("METAR LFMT 031200Z 24012KT 9999 BKN025 18/12 Q1015 NOSIG");
+    assert.match(nosig, /^Tendance : Pas de changement significatif\.$/m);
+    assert.doesNotMatch(nosig, /Groupes non décodés/);
+
+    const tempo = decodeMetar("METAR LFMT 031200Z 24012KT 9999 BKN025 18/12 Q1015 TEMPO FM1230 TL1330 4000 SHRA BECMG 30015KT");
+    const [observation, trend] = tempo.split(/^(?=Tendance)/m).length > 1
+        ? [tempo.slice(0, tempo.indexOf("Tendance")), tempo.slice(tempo.indexOf("Tendance"))] : [tempo, ""];
+    assert.match(observation, /10 km ou plus/);
+    assert.doesNotMatch(observation, /4000 m|averses|300°/, "trend groups must not appear as observed conditions");
+    assert.match(trend, /^Tendance — Temporairement :$/m);
+    assert.match(trend, /• À partir de 12:30 UTC\./);
+    assert.match(trend, /• Jusqu'à 13:30 UTC\./);
+    assert.match(trend, /• Visibilité 4000 m\./);
+    assert.match(trend, /averses/);
+    assert.match(trend, /^Tendance — Devenant :$/m);
+    assert.match(trend, /300°/);
+    assert.doesNotMatch(tempo, /Groupes non décodés/);
+});
+
+test("METAR remarks after a trend keep their previous handling and never join the trend", () => {
+    const decoded = decodeMetar("METAR LFMT 031200Z 24012KT 9999 Q1015 NOSIG RMK ABC");
+    assert.match(decoded, /Groupes non décodés : RMK ABC/);
+    assert.match(decoded, /Tendance : Pas de changement significatif/);
+    const remarksOnly = decodeMetar("METAR LFMT 031200Z 24012KT 9999 Q1015 RMK TEMPO");
+    assert.doesNotMatch(remarksOnly, /Tendance/, "a trend word inside remarks is not a trend");
 });
 
 test("TAF TX and TN forecast temperature extremes decode with UTC day and time", () => {
