@@ -4,6 +4,57 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-102 — « Centrer sur la route » in IMPRIMER re-frames the printed map (2026-11-28)
+
+**Problem.** In IMPRIMER, « Centrer sur la route » did not change the print preview. Root cause:
+- Entering IMPRIMER captures `printMapContext` (the visible map plan) and `preservedMapScroll` once, then hides `#mapContainer`.
+- The button then ran the normal `centerRouteViewport()` against the hidden map. With IGN, the hidden satellite element sent it into the PDF branch.
+- That path scrolled `#viewer`, which in IMPRIMER scrolls the print composer, not the map.
+- `printMapContext` was never refreshed, so the printed Carte SIA and saved-profile maps kept the old view.
+- On leaving IMPRIMER, `preservedMapScroll` restored the old position anyway.
+
+**Fix.** In IMPRIMER, `centerRouteViewport()` hands over to `centerPrintRouteViewport()`.
+
+**PDF interactive background:**
+- It applies `routeViewportFit` (10 % margins) at the size the map had when visible, which is the captured plan's width and height, not the composer's.
+- `sizeMapForCurrentZoom()` (extracted unchanged from `renderMap()`) resizes the hidden map and its overlay, and the live overlay is redrawn at the new zoom.
+- `preservedMapScroll` becomes the fitted scroll, so returning to ROUTE/CARTE shows the centred map.
+- `printMapContext` becomes the fitted plan, and the preview refreshes once.
+- `#viewer` is not scrolled.
+
+**IGN interactive background:**
+- The satellite view gets the CODEX-100 `fitSatelliteRouteView` fit, and `printMapContext.view` is updated.
+- Every printed map is already route-fitted in this mode, so the preview is not rebuilt.
+- `updateSatelliteVisibility()` now calls `routeSatelliteMap.update()` when it shows the satellite map. A view set while the map was hidden was laid out at 0×0, which offset the map when it reappeared.
+
+**Selective rebuild.**
+- The captured view moved out of the global print key `printContextKey()` into its own `printMapKey()`, passed as `installPrintComposer({ getMapKey })`.
+- The key is the PDF plan for a PDF view; for IGN it is only the kind, because no printed map uses the satellite view.
+- `PrintCompositionState.syncMapKey()` drops only the documents for which `isViewportMapDocument()` is true (`map` and `profile:*`). NavLog, weather, NOTAM, aircraft, calculations and Carte satellite IGN stay cached.
+- Re-entering IMPRIMER with a different map view now rebuilds only those map documents, instead of every document.
+- The print button refreshes first if the map key changed.
+
+**Unchanged.**
+- Without the button, the print still shows the view the user left.
+- An empty route or a missing PDF page does nothing.
+- The normal (non-IMPRIMER) centring, calibration, navigation maths and the CODEX-087 transfer are unchanged.
+
+**+, − and 100 % in IMPRIMER (not changed).** They zoom the hidden PDF map, or the PDF branch when IGN is the interactive background. The preview does not change. On returning to ROUTE, the old scroll is restored at the new zoom. Measured: + from 168 % to 210 % left lfng-lfme off screen, with waypoints at 0.93–1.97 of the view width.
+
+**Tests.** `test/print-center-route.test.js` (5 tests) runs the real app.js centring source:
+- PDF: a panned 240 % view becomes the independently computed route fit at the captured 900×600 size. The plan, zoom and `preservedMapScroll` match, the composer is not scrolled, every waypoint is inside the crop, there is one overlay redraw and one refresh, and the map key changes.
+- IGN: `setView` gets `fitSatelliteRouteView`, the PDF zoom is untouched, there is no refresh, and the map key is unchanged.
+- Empty route: no change.
+- `PrintCompositionState`: a new map key rebuilds only `map` and `profile:carte-sans-aero.json`, out of seven documents.
+- Wiring checks.
+
+Full suite: 782 tests, 777 pass, 0 fail, 5 skipped.
+
+**Preview pane** (port 3001, lfng-lfme):
+- PDF: after zooming to 263 % and panning, the IMPRIMER preview of Carte SIA and Carte sans aéro showed part of the route. After « Centrer sur la route », both showed the whole route with margins. Back in ROUTE the map was centred at 168 %, with waypoints at 0.084–0.918 horizontally and tiles rendered.
+- IGN: after panning and zooming away, then IMPRIMER and centring, the printed map image was unchanged (route-fitted). Back in ROUTE the satellite map was centred, with waypoints at 0.083–0.917.
+- No failed requests on the tested page. The console still held three 503s from an earlier AROME catalogue call.
+
 ## CODEX-101 — Startup background is always Carte aviation PDF (2026-11-28)
 
 This supersedes the startup restoration of `lolonavlog.map-background.v1` described in CODEX-070 and CODEX-079.

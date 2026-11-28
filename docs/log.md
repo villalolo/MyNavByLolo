@@ -39,3 +39,7 @@
 2026-11-28 12:41 | AG2_affichage | START | Task N: startup Fond always Carte aviation PDF (branch fix/startup-background-pdf) | -
 2026-11-28 12:50 | AG2_affichage | DECISION | Task N: stop both reading and writing lolonavlog.map-background.v1 (the stored value is left untouched); AROME selector rebuild takes its value from app getBackgroundValue() | nav-advisor
 2026-11-28 12:56 | AG2_affichage | DONE | Task N / CODEX-101: startup always on Carte aviation PDF; 6 new tests, suite 777 tests 772 pass / 0 fail / 5 skip; preview reloads with IGN and sans-aero keys stored all show PDF, AROME round trip consistent, no IGN request at startup | nav-advisor review
+2026-11-28 12:58 | nav-advisor | START | Task O Centrer sur la route in IMPRIMER updates print map | AG2_affichage
+2026-11-28 12:59 | AG2_affichage | START | Task O: Centrer sur la route in IMPRIMER re-frames the printed map (branch fix/print-center-route from fix/startup-background-pdf) | -
+2026-11-28 13:03 | AG2_affichage | DECISION | Task O: the captured map view leaves the global print key and gets its own map key (getMapKey), so only Carte SIA and saved-profile maps rebuild; IGN centring only moves the interactive view because every printed map is route-fitted there | nav-advisor
+2026-11-28 13:10 | AG2_affichage | DONE | Task O / CODEX-102: centring in IMPRIMER re-frames PDF print maps and the interactive PDF/IGN view; 5 new tests, suite 782 tests 777 pass / 0 fail / 5 skip; preview PDF and IGN checks OK | nav-advisor review

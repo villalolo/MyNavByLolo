@@ -3,7 +3,7 @@ import * as pdfjsLib
 import { visibleMapPrintPlan, fitSatelliteView, fitPdfRoutePrintPlan, requireCompleteTileCoverage,
     appendSatelliteRouteGeometry, appendPdfNavigationGeometry, printOverlayCopy, captureSatelliteMapBackground,
     renderSatelliteMapSnapshot, appendPoiPrintMarkers, appendPrintTimingMarks, appendMagneticCourseAnnotations,
-    satellitePrintOverlayCopy, renderVisibleMap,
+    satellitePrintOverlayCopy, renderVisibleMap, createMapPrintPlan,
     buildMapPrintDocument } from "./map-print.mjs";
 import { installPrintComposer, buildAircraftPrintSummary, buildNotamPrintDocument, selectCalculationPrintSections,
     resolvePrintMapConfiguration, renderPrintMapSection, printAnnotationKey } from "./print-composer.mjs";
@@ -1007,6 +1007,8 @@ function updateSatelliteVisibility() {
             }).catch(error => console.error("PDF map restore failed", error));
         } });
     ignRefreshButton.hidden = !show;
+    // CODEX-102: a view set while hidden (IMPRIMER centring) was laid out at 0×0; re-measure on showing.
+    if (show) routeSatelliteMap?.update();
     const calibrationControl=document.getElementById("calibrateBtn"),measurementControl=document.getElementById("mapMeasure");
     if(calibrationControl)calibrationControl.disabled=show;
     if(measurementControl)measurementControl.disabled=show;
@@ -1523,33 +1525,25 @@ function mapBaseSize() {
 
 // Zoom/scroll are applied synchronously so the controls respond at once, even while the PDF
 // loads or a render is in progress. Only the latest call (renderVersion) requests tiles.
-async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
-    const base = mapBaseSize();
-    if (!base) return;
-    const version = ++renderVersion;
+// Sizes the logical map, its overlay and the zoom indicator for the current zoom. No scroll, tiles or overlay drawing.
+function sizeMapForCurrentZoom(base = mapBaseSize()) {
+    if (!base) return null;
     const mapWidth = Math.floor(base.width * zoom);
     const mapHeight = Math.floor(base.height * zoom);
     mapContainer.style.width = `${mapWidth}px`;
     mapContainer.style.height = `${mapHeight}px`;
     zoomIndicator.textContent = "Zoom : " + Math.round(zoom * 100) + "%";
+    overlay.setAttribute("width", mapWidth);
+    overlay.setAttribute("height", mapHeight);
+    overlay.setAttribute("viewBox", `0 0 ${mapWidth} ${mapHeight}`);
+    return { mapWidth, mapHeight };
+}
 
-
-    overlay.setAttribute(
-        "width",
-        mapWidth
-    );
-
-
-    overlay.setAttribute(
-        "height",
-        mapHeight
-    );
-
-
-    overlay.setAttribute(
-        "viewBox",
-        `0 0 ${mapWidth} ${mapHeight}`
-    );
+async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
+    const base = mapBaseSize();
+    if (!base) return;
+    const version = ++renderVersion;
+    const { mapWidth, mapHeight } = sizeMapForCurrentZoom(base);
 
     if (cursorAnchor) {
         const rect = viewer.getBoundingClientRect();
@@ -1821,8 +1815,51 @@ function routeViewportScroll(fit, scale, width, height, mapWidth, mapHeight) {
     };
 }
 
+// CODEX-102: in IMPRIMER the map is hidden and #viewer scrolls the print composer, so the normal
+// path cannot be used. Re-frame the captured view with the same fit rules (PDF: routeViewportFit,
+// IGN: fitSatelliteRouteView) at the size the map has when visible, make it the interactive view
+// restored on leaving IMPRIMER, and rebuild only the printed "current viewport" maps.
+async function centerPrintRouteViewport() {
+    if (!waypoints.length) return;
+    const context = printMapContext;
+    if (satelliteBackground && routeSatelliteMap) {
+        const width = context?.kind === "satellite" ? context.plan.width : viewer.clientWidth;
+        const height = context?.kind === "satellite" ? context.plan.height : viewer.clientHeight;
+        const fit = fitSatelliteRouteView(calibratedRoutePoints(), width, height,
+            { singlePointZoom: routeSatelliteMap.getView().zoom });
+        if (!fit) return;
+        routeSatelliteMap.setView(fit.center, fit.zoom);
+        if (context?.kind === "satellite") printMapContext = { ...context, view: routeSatelliteMap.getView() };
+        status.textContent = fit.limited
+            ? "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges."
+            : "Carte satellite centrée sur la route.";
+        return; // With IGN interactive, every printed map is already route-fitted.
+    }
+    await waitForRenderIdle();
+    if (!pdfPage) return;
+    const width = context?.kind === "pdf" ? context.plan.width : viewer.clientWidth;
+    const height = context?.kind === "pdf" ? context.plan.height : viewer.clientHeight;
+    const fit = routeViewportFit(waypoints, width, height, MIN_ZOOM, MAX_ZOOM);
+    if (!fit) return;
+    // The captured plan's origin relative to the map scroll (normally 0), kept for the new plan.
+    const offset = context?.kind === "pdf" && preservedMapScroll
+        ? { left: context.plan.left - preservedMapScroll.left, top: context.plan.top - preservedMapScroll.top } : { left: 0, top: 0 };
+    zoom = fit.zoom;
+    const { mapWidth, mapHeight } = sizeMapForCurrentZoom();
+    drawOverlay();
+    const scroll = routeViewportScroll(fit, zoom, width, height, mapWidth, mapHeight);
+    preservedMapScroll = { left: scroll.left, top: scroll.top };
+    printMapContext = { kind: "pdf", plan: createMapPrintPlan({ width, height,
+        left: scroll.left + offset.left, top: scroll.top + offset.top, zoom }) };
+    status.textContent = fit.limited
+        ? "Zoom minimal atteint : agrandis la fenêtre pour afficher toute la route avec ses marges."
+        : "Carte centrée sur la route.";
+    printComposer?.refresh();
+}
+
 async function centerRouteViewport({ waitForMap = false } = {}) {
     if (waitForMap && mapLoadPromise) await mapLoadPromise;
+    if (typeof selectedSidebarDomain !== "undefined" && selectedSidebarDomain === "imprimer") return centerPrintRouteViewport();
     if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
         centerSatelliteRouteViewport();
         return;
@@ -4046,8 +4083,13 @@ function printContextKey() {
         units: [distanceUnit.value, speedUnit.value], wind: [windDirection.value, canonicalWindSpeedKt, magneticDeclination.value],
         returnFuel: includeReturnFuel.checked, calibration: calibrationDocument,
         weather: weatherSnapshot, sources: calculationSources,
-        map: printMapContext ? { kind: printMapContext.kind, plan: printMapContext.plan, view: printMapContext.view } : null,
         activeFilter: pdfFilterStateSnapshot() });
+}
+// CODEX-102: the captured map view has its own key, so re-framing it rebuilds only the printed
+// "current viewport" maps. With IGN interactive, every printed map is route-fitted on its own.
+function printMapKey() {
+    if (!printMapContext) return "none";
+    return printMapContext.kind === "pdf" ? JSON.stringify({ kind: "pdf", plan: printMapContext.plan }) : printMapContext.kind;
 }
 
 function poiMarkersForPrint(kind, plan) {
@@ -4193,7 +4235,7 @@ async function buildComposedPdfMap(item, selection, configuration) {
     return node;
 }
 
-printComposer = installPrintComposer({ getKey: printContextKey, getPrintTitle: navigationDocumentTitle,
+printComposer = installPrintComposer({ getKey: printContextKey, getMapKey: printMapKey, getPrintTitle: navigationDocumentTitle,
     listProfiles: () => pdfFilterProfileRequest("/api/pdf-filter-profiles"), builders: {
         async navlog() {
             if (!waypoints.length) throw new Error("Aucun waypoint. Préparez une route ou retirez le NavLog.");

@@ -44,6 +44,11 @@ export function orderedPrintDocuments(selection, profiles = []) {
         : selection.has(item.key));
 }
 
+// Documents whose PDF view follows the captured interactive map view (CODEX-102).
+export function isViewportMapDocument(key) {
+    return key === "map" || (typeof key === "string" && key.startsWith("profile:"));
+}
+
 export function resolvePrintMapConfiguration(item, activeBackground) {
     if (item?.profile) return { background: "aviation-pdf", profile: item.profile };
     if (item?.background === "ign-satellite" || item?.key === "satelliteMap")
@@ -84,6 +89,7 @@ export class PrintCompositionState {
         this.pending = new Map();
         this.version = 0;
         this.contextKey = null;
+        this.mapContextKey = undefined;
         this.result = null;
     }
     select(key, included) {
@@ -142,8 +148,22 @@ export class PrintCompositionState {
         this.result = null;
         return true;
     }
-    async generate(builders, getKey, { force = false } = {}) {
+    // CODEX-102: the printed "current viewport" maps (Carte SIA and saved-profile maps) depend on the
+    // captured map view. Their own key lets a re-framed view rebuild only those documents.
+    syncMapKey(mapKey) {
+        if (mapKey === undefined || mapKey === this.mapContextKey) return false;
+        this.mapContextKey = mapKey;
+        for (const store of [this.cache, this.pending])
+            for (const key of [...store.keys()]) if (isViewportMapDocument(key)) store.delete(key);
+        this.version++;
+        this.result = null;
+        return true;
+    }
+    async generate(builders, getKey, { force = false, getMapKey = null } = {}) {
         this.invalidate(getKey());
+        if (getMapKey) this.syncMapKey(getMapKey());
+        const mapKey = this.mapContextKey;
+        const mapKeyCurrent = () => !getMapKey || mapKey === getMapKey();
         migrateLegacyPoiPrintSelection(this.selection,
             ["map", "satelliteMap", ...this.profiles.map(profile => `profile:${profile.filename}`)]);
         if (force) { this.cache.clear(); this.pending.clear(); }
@@ -165,8 +185,9 @@ export class PrintCompositionState {
                     let currentPending = false;
                     try { node = await pending; currentPending = this.pending.get(item.key) === pending; }
                     finally { if (this.pending.get(item.key) === pending) this.pending.delete(item.key); }
-                    if (currentPending && key === this.contextKey && key === getKey()) this.cache.set(item.key, node);
-                    if (token !== this.version || key !== getKey()) return null;
+                    if (currentPending && key === this.contextKey && key === getKey() &&
+                        (!isViewportMapDocument(item.key) || mapKeyCurrent())) this.cache.set(item.key, node);
+                    if (token !== this.version || key !== getKey() || !mapKeyCurrent()) return null;
                 }
                 documents.push({ ...item, node });
             } catch (error) {
@@ -179,7 +200,7 @@ export class PrintCompositionState {
                 } else errors.push({ ...item, message: error.message || String(error) });
             }
         }
-        if (token !== this.version || key !== getKey()) return null;
+        if (token !== this.version || key !== getKey() || !mapKeyCurrent()) return null;
         this.result = { documents, errors, removed };
         return this.result;
     }
@@ -342,7 +363,7 @@ export function buildNotamPrintDocument(doc, { evaluations = [], stale = false, 
     return section;
 }
 
-export function installPrintComposer({ doc = document, builders, getKey, listProfiles, getPrintTitle = () => APPLICATION_TITLE }) {
+export function installPrintComposer({ doc = document, builders, getKey, getMapKey = null, listProfiles, getPrintTitle = () => APPLICATION_TITLE }) {
     const state = new PrintCompositionState();
     const choices = doc.getElementById("printDocumentSelection"), profileChoices = doc.getElementById("printFilterProfiles");
     const status = doc.getElementById("printCompositionStatus"), errors = doc.getElementById("printCompositionErrors");
@@ -418,7 +439,7 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
                 if (result) state.reconcileProfiles(result.profiles.filter(profile => profile.filename !== SIA_PRINT_FILTER_FILENAME));
                 paintProfileChoices();
             }
-            const result = await state.generate(builders, getKey, { force });
+            const result = await state.generate(builders, getKey, { force, getMapKey });
             if (localTask !== task) return;
             if (!result) { clearPreview("Les données ont changé. Actualisez l’aperçu."); return; }
             paintProfileChoices();
@@ -461,6 +482,7 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
     printButton.addEventListener("click", async () => {
         if (!ready || !frame || activePrintSession?.active) return;
         if (getKey() !== state.contextKey) { invalidate(); return; }
+        if (getMapKey && getMapKey() !== state.mapContextKey) { refresh(); return; }
         const printingFrame = frame, printingTask = task;
         try {
             await printingFrame.contentDocument.fonts.ready;
@@ -487,6 +509,7 @@ export function installPrintComposer({ doc = document, builders, getKey, listPro
     }
     doc.defaultView.addEventListener("resize", fitPreview);
     return { state, refresh, invalidate, invalidateDocument, enter: () => refresh({ profiles: true }),
+        mapKeyChanged: () => Boolean(getMapKey) && getMapKey() !== state.mapContextKey,
         activateNativePrint() { doc.body.classList.add("printCompositionNative"); },
         deactivateNativePrint() { doc.body.classList.remove("printCompositionNative"); },
         get ready() { return ready; } };
