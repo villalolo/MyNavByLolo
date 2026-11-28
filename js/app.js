@@ -47,7 +47,7 @@ import { buildCalculationWorksheet, renderCalculationWorksheet } from "./calcula
 import { timerConfiguration, routeTimeMarkers, timerTickGeometry } from "./route-time-markers.mjs";
 import { DEFAULT_SIDEBAR_DOMAIN, selectSidebarDomain } from "./sidebar-domains.mjs";
 import { createTileRenderer } from "./pdf-tile-renderer.mjs";
-import { createMapStartupPreview, mapPreviewBackgroundKey } from "./map-startup-preview.mjs";
+import { createMapStartupPreview, mapPreviewBackgroundKey, waitForQuietIdle } from "./map-startup-preview.mjs";
 import { zoomCenterPosition, canvasPointToPdf }
     from "./viewport-render.mjs";
 import { APPEND_WAYPOINT, waypointInsertionChoices, insertWaypoint, effectiveRouteOrder }
@@ -1340,9 +1340,8 @@ async function loadMap() {
     // Show the stored JPEG at once; the detailed vector tiles cover it as they finish.
     const previewBackground = mapPreviewBackgroundKey(activeBackgroundProfile);
     getStartupPreview().load(previewBackground).then(size => {
-        if (!size || pdfPage) return;
-        mapContainer.style.width = `${Math.floor(size.width * zoom)}px`;
-        mapContainer.style.height = `${Math.floor(size.height * zoom)}px`;
+        // Size the map from the JPEG (at the current zoom) until the PDF page takes over.
+        if (size && !pdfPage) renderMap();
     }).catch(error => console.warn("Map preview unavailable", error));
 
 
@@ -1475,41 +1474,71 @@ function updatePdfTiles() {
         filterKey, operationsFilter: getCurrentPdfOperationsFilter(), pdfPage });
 }
 
-// After the first detailed render, (re)build the startup JPEG when it is missing or no longer
-// matches the startup background's filters. One full-page PDF.js render at scale 1, done once.
+// Map interaction (zoom, pan, pointer) postpones and cancels the one-time JPEG generation.
+let lastMapInteraction = -Infinity;
+let previewGenerationTask = null;
+function noteMapInteraction() {
+    lastMapInteraction = Date.now();
+    previewGenerationTask?.cancel();
+}
+viewer.addEventListener("scroll", noteMapInteraction, { passive: true });
+viewer.addEventListener("pointerdown", noteMapInteraction, { passive: true });
+
+// (Re)build the startup JPEG when it is missing or no longer matches the startup background's
+// filters: one full-page PDF.js render at scale 1, done once. It waits until the tiles are idle
+// and the map has been left alone for MAP_PREVIEW_QUIET_MS; an interaction cancels the render,
+// which then waits for the next quiet period.
 async function maintainStartupPreview(background) {
-    await getTileRenderer().waitForIdle();
     const unchanged = key => key === detailedPdfFilterSignature(currentPdfFilters()) &&
         background === mapPreviewBackgroundKey(activeBackgroundProfile);
-    if (!pdfPage || !pdfOperatorAnalysis) return;
-    const key = detailedPdfFilterSignature(currentPdfFilters());
-    if (getStartupPreview().matches(key) || !unchanged(key)) return;
-    const viewport = pdfPage.getViewport({ scale: 1 });
-    const page = document.createElement("canvas");
-    page.width = Math.floor(viewport.width);
-    page.height = Math.floor(viewport.height);
-    try {
-        await pdfPage.render({ canvasContext: page.getContext("2d"), viewport,
-            operationsFilter: getCurrentPdfOperationsFilter() }).promise;
-        if (!unchanged(key)) return;
-        await getStartupPreview().store({ background, key, canvas: page });
-    } finally { page.width = page.height = 0; }
+    for (;;) {
+        await waitForQuietIdle({ waitForIdle: () => getTileRenderer().waitForIdle(),
+            lastInteraction: () => lastMapInteraction });
+        if (!pdfPage || !pdfOperatorAnalysis) return;
+        const key = detailedPdfFilterSignature(currentPdfFilters());
+        if (getStartupPreview().matches(key) || !unchanged(key)) return;
+        const viewport = pdfPage.getViewport({ scale: 1 });
+        const page = document.createElement("canvas");
+        page.width = Math.floor(viewport.width);
+        page.height = Math.floor(viewport.height);
+        const task = pdfPage.render({ canvasContext: page.getContext("2d"), viewport,
+            operationsFilter: getCurrentPdfOperationsFilter() });
+        previewGenerationTask = task;
+        try {
+            await task.promise;
+            if (!unchanged(key)) return;
+            await getStartupPreview().store({ background, key, canvas: page });
+            return;
+        } catch (error) {
+            if (error?.name !== "RenderingCancelledException") throw error;
+        } finally {
+            if (previewGenerationTask === task) previewGenerationTask = null;
+            page.width = page.height = 0;
+        }
+    }
 }
 
-async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
-    if (!pdfPage) return;
-    const version = ++renderVersion;
-    rendering = true;
-    status.textContent = "Rendu...";
-    const viewport =
-        pdfPage.getViewport({
-            scale: zoom
-        });
+// Scale-1 page size: the PDF page once loaded, otherwise the startup JPEG (same 100% page).
+function mapBaseSize() {
+    if (pdfPage) {
+        const viewport = pdfPage.getViewport({ scale: 1 });
+        return { width: viewport.width, height: viewport.height };
+    }
+    const preview = startupPreview?.element();
+    return preview?.naturalWidth ? { width: preview.naturalWidth, height: preview.naturalHeight } : null;
+}
 
-    const mapWidth = Math.floor(viewport.width);
-    const mapHeight = Math.floor(viewport.height);
+// Zoom/scroll are applied synchronously so the controls respond at once, even while the PDF
+// loads or a render is in progress. Only the latest call (renderVersion) requests tiles.
+async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
+    const base = mapBaseSize();
+    if (!base) return;
+    const version = ++renderVersion;
+    const mapWidth = Math.floor(base.width * zoom);
+    const mapHeight = Math.floor(base.height * zoom);
     mapContainer.style.width = `${mapWidth}px`;
     mapContainer.style.height = `${mapHeight}px`;
+    zoomIndicator.textContent = "Zoom : " + Math.round(zoom * 100) + "%";
 
 
     overlay.setAttribute(
@@ -1540,7 +1569,10 @@ async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
             centerPdf.y * zoom - viewer.clientHeight / 2));
     }
 
-
+    // Before the PDF page exists, only the startup JPEG is shown: no overlay or tiles yet.
+    if (!pdfPage) return;
+    rendering = true;
+    status.textContent = "Rendu...";
     drawOverlay();
     try {
         await initializePdfRendering();
@@ -1548,7 +1580,8 @@ async function renderMap({ centerPdf = null, cursorAnchor = null } = {}) {
         updatePdfTiles();
         await getTileRenderer().waitForVisible();
         if (version !== renderVersion) return;
-        zoomIndicator.textContent = "Zoom : " + Math.round(zoom * 100) + "%";
+        // The detailed tiles now cover the current view: fade the startup JPEG out for good.
+        startupPreview?.retire();
         status.textContent = nmPerPdfUnit ? "Carte prête — calibration chargée" : "Carte prête — calibration nécessaire";
     } catch (error) {
         console.error(error); status.textContent = "Erreur de rendu";
@@ -1684,10 +1717,12 @@ async function changeZoom(newZoom) {
         zoomIndicator.textContent = `Zoom satellite : ${routeSatelliteMap.getView().zoom.toFixed(1)}`;
         return;
     }
-    if (rendering || newZoom === zoom) return;
+    // Never dropped while rendering: renderMap applies the zoom at once and coalesces tile work.
+    if (newZoom === zoom) return;
+    noteMapInteraction();
     const oldZoom = zoom;
     zoom = newZoom;
-    const baseViewport = pdfPage?.getViewport({ scale: 1 });
+    const baseViewport = mapBaseSize();
     const target = baseViewport && zoomCenterPosition({
         scrollLeft: viewer.scrollLeft, scrollTop: viewer.scrollTop,
         clientWidth: viewer.clientWidth, clientHeight: viewer.clientHeight,
@@ -1714,9 +1749,6 @@ document
 
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(.5); return; }
 
-            if (rendering)
-                return;
-
 
             await changeZoom(
                 Math.min(
@@ -1735,9 +1767,6 @@ document
         async () => {
 
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) { routeSatelliteMap.zoomBy(-.5); return; }
-
-            if (rendering)
-                return;
 
 
             await changeZoom(
@@ -1759,9 +1788,6 @@ document
             if (typeof satelliteBackground !== "undefined" && satelliteBackground && routeSatelliteMap && !routeSatelliteElement.hidden) {
                 routeSatelliteMap.setView(routeSatelliteMap.getView().center, 13); return;
             }
-
-            if (rendering)
-                return;
 
 
             await changeZoom(1.0);
@@ -3877,30 +3903,20 @@ const waypointDrag = installWaypointDragging({ surface: mapContainer, getWaypoin
     commit: () => { calculateNavigation(); updateWaypointList(); drawOverlay(); }
 });
 
-let pendingWheelZoom = null;
-let wheelZoomRunning = false;
+// Each wheel step is applied at once, anchored under the cursor (CODEX-023 formula), even
+// while the PDF loads or renders; renderMap's version guard leaves one tile render for the
+// final zoom.
 async function zoomMapWheel(event) {
-    const target = pendingWheelZoom?.zoom ?? zoom;
-    pendingWheelZoom = { zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
-        event.deltaY < 0 ? target * ZOOM_FACTOR : target / ZOOM_FACTOR)),
-        point: mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
+    if (waypointDrag.isActive()) return;
+    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
+        event.deltaY < 0 ? zoom * ZOOM_FACTOR : zoom / ZOOM_FACTOR));
+    if (next === zoom || !mapBaseSize()) return;
+    noteMapInteraction();
+    const request = { zoom: next, point: mapPointToPdf(event, mapContainer.getBoundingClientRect(), zoom),
         clientX: event.clientX, clientY: event.clientY };
-    if (wheelZoomRunning) return;
-    wheelZoomRunning = true;
-    try {
-        while (pendingWheelZoom) {
-            await waitForRenderIdle();
-            const request = pendingWheelZoom;
-            pendingWheelZoom = null;
-            if (!request) continue;
-            if (request.zoom === zoom || waypointDrag.isActive()) continue;
-            zoom = request.zoom;
-                    await renderMap({ cursorAnchor: request });
-        }
-    } finally { wheelZoomRunning = false; }
+    zoom = next;
+    await renderMap({ cursorAnchor: request });
 }
-window.addEventListener('pointerdown', () => { pendingWheelZoom = null; }, true);
-window.addEventListener('keydown', event => { if (event.key === 'Escape') pendingWheelZoom = null; });
 
 installMapInteraction({ surface: mapContainer, viewer,
     measurement, measureButton: document.getElementById('mapMeasure'),

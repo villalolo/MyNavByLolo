@@ -478,6 +478,9 @@ body {
 #pdfCanvas > #mapStartupPreview { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
     pointer-events: none; user-select: none; }
 #pdfCanvas > #mapStartupPreview[hidden] { display: none; }
+/* Once the detailed tiles cover the view, the JPEG fades out (300 ms) before removal. */
+#pdfCanvas > #mapStartupPreview { transition: opacity 300ms ease-out; }
+#pdfCanvas > #mapStartupPreview.mapStartupPreviewRetiring { opacity: 0; }
 
 #pdfCanvas {
     width: 100%;

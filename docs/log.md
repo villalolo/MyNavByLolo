@@ -8,9 +8,12 @@
 2026-11-28 08:45 | map-startup | START | Startup map speed: show a 100% JPEG of the PDF chart while PDF.js tiles render | -
 2026-11-28 09:05 | map-startup | DECISION | Browser-generated JPEG, cached server-side in runtime/map-preview/ per startup background, invalidated by PDF size/mtime, page/scale and filter signature; hidden when live filter differs | -
 2026-11-28 09:22 | map-startup | DONE | CODEX-092 startup JPEG preview: chart visible 0.6 s vs 8.9 s, tiles unchanged; 8 new tests, suite 719 pass / 12 known drift; preview-pane checks OK (alignment, zoom/pan, filter, satellite, console) | nav-advisor review
+2026-11-28 09:42 | AG2_affichage | START | Task G: zoom/pan responsive during startup render, JPEG fades out when visible tiles done, JPEG generation deferred while interacting | -
 2026-11-28 09:44 | nav-advisor | START | Tasks E (test drift) + F (quick wins) sent to AG1 | AG1
 2026-11-28 09:44 | AG1 | START | Task E: fix 12 drifting tests (test files only) | -
 2026-11-28 09:46 | AG1 | DONE | Task E: test drift fixed (notam-cache clock, routes harness currentCalculationModel, sidebar regex); suite 725/720/0 fail/5 skip | nav-advisor review
 2026-11-28 09:46 | AG1 | START | Task F: F1 TAF/METAR trend wording, F2 POI engine-failure field, F3 Fb/Fv per leg in CALCULS | -
+2026-11-28 09:51 | AG2_affichage | DECISION | Zoom applied synchronously in renderMap (renderVersion coalesces tiles, rendering gate removed from zoom controls/wheel); JPEG retires via tile completion (300 ms fade), no timer cap; generation waits for idle + 2 s quiet and is cancelled by interaction | -
+2026-11-28 09:51 | AG2_affichage | DONE | Task G / CODEX-093: + responds in 3 ms at startup, 195% after 3 clicks, one tile render at final zoom, JPEG removed at 14.8 s once tiles cover the view; 10 new tests, suite 718 pass / 12 known drift; preview-pane checks OK | nav-advisor review
 2026-11-28 09:54 | AG1 | DONE | Task F: F1 trends (4717a1b), F2 POI engine-failure-field (ee0d8ca), F3 Fb/Fv CALCULS (8764e18); suite 732/727/0 fail/5 skip; pane + Playwright visual OK, no console errors | nav-advisor review
 2026-11-28 09:55 | AG1 | DONE | Task F fix: CODEX entry renumbered 092 → 094 (092 = AG2 startup preview, 093 reserved for Task G) | nav-advisor

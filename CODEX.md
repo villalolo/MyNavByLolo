@@ -4,6 +4,45 @@ The Imprimer checklist offers three printable maps, independent of the toolbar *
 
 Also: the toolbar **Fond** selector gained "Carte sans aéro" (screen only; applies the `carte-sans-aero.json` profile to the live filters, "Carte aviation PDF" re-applies `carte-SIA.json`). `arome-view.mjs` preserves options marked `data-global-background` when it rebuilds the shared selector. Removed a duplicate `const route` in `buildComposedSatelliteMap` that threw a temporal-dead-zone error for every satellite print. Not verified in a browser.
 
+## CODEX-093 — Zoom and pan during startup; the startup JPEG retires (2026-11-28)
+
+**Problem.** CODEX-092 made the chart visible at once, which exposed dead controls. `changeZoom()` and the +, − and 100% handlers returned early while `rendering` was true. Wheel zoom queued its target behind `waitForRenderIdle()`. During the first detailed render (about 9–14 s) every zoom request was therefore dropped or delayed. Also, the JPEG stayed under the tiles for the whole session.
+
+**Zoom and pan respond at once.** `renderMap()` applies zoom and scroll synchronously:
+- It sizes `#mapContainer` from `mapBaseSize()`: the PDF page at scale 1, or the startup JPEG's natural size before the page exists.
+- It updates `#zoomIndicator` immediately and applies the existing anchoring: view center for the buttons (`zoomCenterPosition`), and the CODEX-023 cursor formula for the wheel.
+- Only after that does it wait for the PDF analysis and request tiles. The existing `renderVersion` guard lets only the latest call request tiles, so a burst of clicks or wheel steps produces one tile render, at the final zoom.
+- Before the PDF page exists, `renderMap()` stops after sizing. The JPEG scales through CSS, and no overlay, PDF or tile work runs. When the page arrives, `loadMap()` renders at the current zoom and scroll; it does not reset to 100%.
+
+`changeZoom()`, the +, − and 100% handlers and `zoomMapWheel()` no longer check `rendering`. The wheel queue (`pendingWheelZoom`, `wheelZoomRunning`) is removed: each wheel step applies immediately. The 50–500% limits are unchanged. A wheel step is still ignored during a waypoint drag. Pan already worked; it is scroll-based. The satellite branch of `changeZoom()`, calibration, navigation maths, scale-1 waypoint coordinates, CODEX-087 viewport transfer and print are unchanged.
+
+**JPEG lifecycle.**
+- Once the latest render's visible tiles have finished (`waitForVisible()` with the version still current), `renderMap()` calls `startupPreview.retire()`.
+- `retire()` adds `mapStartupPreviewRetiring` (300 ms opacity transition), then removes the image and revokes its object URL.
+- Retirement depends on tile completion, not on a timer, so no blank area can appear. From then on the map behaves as it did before CODEX-092: there is no JPEG backdrop during later zoom or pan.
+- The stored filter signature is kept after retirement. `matches()` therefore still recognizes an up-to-date stored JPEG, so it is not regenerated on every startup.
+- A JPEG saved after retirement is persisted (PUT) but never shown in that session.
+- A filter mismatch or satellite mode still hides the JPEG immediately.
+
+**Deferred generation.** `maintainStartupPreview()` loops on `waitForQuietIdle()` (`js/map-startup-preview.mjs`): it waits until the tile renderer is idle AND `MAP_PREVIEW_QUIET_MS` (2 s) have passed since the last map interaction.
+- `noteMapInteraction()` records the time and cancels the running generation render (`previewGenerationTask.cancel()`). It is called from zoom changes, wheel steps, and `scroll` and `pointerdown` events on `#viewer`.
+- A cancelled render (`RenderingCancelledException`) waits for the next quiet period, then retries.
+- Any other error ends the attempt with a console warning, as before.
+
+**Measurements** (warm start; browser pane hidden, so `requestAnimationFrame` was replaced with a 4 ms timer in the test page only):
+- JPEG visible at 0.45 s.
+- First click on + at 0.76 s: map resized and indicator at 125% 3 ms later. Three clicks by 1.75 s gave 195% (width 5591 px), while the PDF was still loading.
+- Tiles were rendered only at 195%, with no intermediate zoom. First sharp tile at 12.5 s; fade started at 14.5 s; JPEG removed at 14.8 s.
+- Four wheel notches during startup gave 244%. The scale-1 point under the cursor moved by 0.45 PDF unit (integer scroll rounding).
+- Pan by drag during startup moved the view by exactly 200/150 px.
+- After retirement, panning rendered tiles as before, with no JPEG.
+- Cold start: no JPEG PUT during 10 s of continuous panning after the map was ready. The PUT came 12.2 s after the panning stopped (2 s quiet period plus the render). No failed requests.
+
+Tests: `test/startup-zoom.test.js` (10 tests).
+- Through the real `app.js` code (`renderMap`, `changeZoom`, the button handlers, `zoomMapWheel`): +, − and 100% during an in-progress render; a wheel burst keeping the cursor anchor; exactly one tile request at the final zoom; zoom limits; sizing from the JPEG before the PDF, then no reset when the PDF arrives; retirement after the visible tiles.
+- Through the module: fade and removal with URL release; persist-without-show after retirement; quiet-period deferral and postponement by interactions; the cancellation wiring.
+- Full suite after rebasing on AG1's Task E/F commits (which fixed the 12 drifting tests): 737 pass, 0 fail, every test file run sequentially.
+
 ## CODEX-092 — Startup JPEG preview of the PDF chart (2026-11-28)
 
 **Problem.** The startup chart was slow because every 512 px PDF.js tile replays the whole page-3 display list (about 161,000 operations, 5,840 images), after a first full probe render that seeds the operator analysis. The chart stayed blank until the first visible tiles finished.
