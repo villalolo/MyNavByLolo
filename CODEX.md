@@ -49,6 +49,48 @@ Tests: `test/map-startup-preview.test.js` (8 tests) covers:
 
 The full suite gives 719 pass and 12 fail. The 12 failing tests are identical to `main` (routes ×10, sidebar-domains ×1, notam-cache ×1).
 
+## CODEX-092 — Quick wins: weather trend wording, engine-failure POI, Fb/Fv in CALCULS (2026-11-28)
+
+**F1 — TAF/METAR trend wording (`js/weather.mjs`).**
+- TAF change-group labels are « Temporairement » (TEMPO) and « Devenant » (BECMG).
+- `PROB30` alone stays « Probabilité 30 % ». When TEMPO directly follows, they form one label: « Probabilité 30 % — Temporairement ».
+- FM groups keep « À partir du jour … UTC ».
+- `decodeMetar()` now ends the observation at the first `NOSIG`/`TEMPO`/`BECMG` found before `RMK`. The trend is decoded separately:
+  - `NOSIG` → « Tendance : Pas de changement significatif »;
+  - `TEMPO`/`BECMG` → « Tendance — Temporairement / Devenant », with `FMhhmm`/`TLhhmm`/`AThhmm` times and the usual condition decoding.
+- Before this change, trend groups were decoded as if they were observed conditions. Remarks keep their previous handling.
+- Raw messages are never modified.
+- `navLogMetarFields()` still stops at trends, so the NavLog prefill never uses forecast values.
+- The weather print uses the same `renderRouteWeather()` → `decodeMetar`/`decodeTaf` path.
+
+**F2 — POI « Terrain panne moteur » (`js/poi-model.mjs`, `css/poi.css`).**
+- New catalogue entry: id `engine-failure-field`, its own group « Sécurité », label « Terrain panne moteur ».
+- Glyph `⚠` with U+FE0E (text presentation), unique in the catalogue.
+- The map marker gets a red glyph disc (`.poiMapMarker[data-category="engine-failure-field"]`).
+- It sits before « Repère personnalisé ». Existing ids, labels, symbols and records are unchanged.
+- The filters, visibility toggles, create form, server allowlist (`POI_CATEGORY_IDS`), both map overlays (`visiblePoiMarkers`) and print markers (`appendPoiPrintMarkers`) all read the catalogue.
+- Saved visibility preferences default unknown categories to visible.
+
+**F3 — Fb and Fv per leg in CALCULS (`js/calculation-worksheet.mjs`).**
+- Each leg adds:
+  - **Fb = 60 / TAS**, from the displayed TAS: min/NM for kt, min/km for km/h, the same rule as AIRCRAFT;
+  - **Fv = leg ETE in minutes / leg distance** in the selected distance unit.
+- TOTAL NAVIGATION adds **Fv moyen**, reusing `sheet.averageWindFactor`, the printed NavLog value.
+- Only existing full-precision leg values are read; there is no new navigation maths.
+- A missing ETE, a zero or missing distance, or a missing TAS gives « — ».
+- The worksheet print and the print composer clone the same DOM, so both include the rows.
+
+**Tests:**
+- `test/weather.test.js`: labels, PROB+TEMPO, METAR trends separated from the observation, remarks unchanged.
+- `test/poi.test.js`: catalogue, validation, filters, visibility, overlay and print glyph.
+- `test/calculation-worksheet.test.js`: values in both units, km/h Fb, calm Fv = Fb, unavailable « — », rendered rows and Fv moyen.
+- The full suite passes with 0 failures.
+
+**Visual check:**
+- Preview pane: CALCULS rows; POI form, filter and toggles; create → red ⚠ marker on the PDF map → delete.
+- METEO in Playwright with system Chrome, with `/api/weather` answered from a fixture TAF/METAR containing TEMPO/BECMG/PROB30. While the pane was hidden, the PDF map and SIA load progressed only when screenshots forced frames.
+- The IGN overlay was not checked visually; it shares the same marker code.
+
 ## CODEX-091 — Quit dialog with unsaved-route warning (2026-11-28)
 
 This supersedes the CODEX-090 `confirm()` step. **Quitter** now opens the native `<dialog id="quitDialog">`. It is styled with the CODEX-010 tokens and sits before `#navLogPreview` in `index.html`.
